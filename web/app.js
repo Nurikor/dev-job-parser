@@ -1,28 +1,37 @@
-/**
- * devJobs - Клиентский скрипт для отображения, фильтрации и сортировки вакансий.
- * Работает без сторонних фреймворков (чистый JavaScript ES6).
- */
-
 document.addEventListener("DOMContentLoaded", () => {
-    // 1. Инициализация данных
-    let allVacancies = window.VACANCIES || [];
+    let allVacancies = Array.isArray(window.VACANCIES) ? window.VACANCIES : [];
+    let professions = Array.isArray(window.PROFESSIONS) && window.PROFESSIONS.length
+        ? window.PROFESSIONS
+        : ["Python", "Backend", "Frontend", "Data Science", "DevOps", "QA"];
     let filteredVacancies = [];
     let selectedSkillTag = null;
+    let serverAvailable = false;
 
-    // Ссылки на элементы DOM
-    const vacanciesList = document.getElementById("vacanciesList");
-    const emptyState = document.getElementById("emptyState");
-    const visibleCount = document.getElementById("visibleCount");
+    const modeBadge = document.getElementById("modeBadge");
     const lastUpdatedBadge = document.getElementById("lastUpdatedBadge");
+    const exportCsvBtn = document.getElementById("exportCsvBtn");
 
-    // Метрики
+    const parseQuerySelect = document.getElementById("parseQuerySelect");
+    const parseSourceSelect = document.getElementById("parseSourceSelect");
+    const parsePagesSelect = document.getElementById("parsePagesSelect");
+    const parseRunBtn = document.getElementById("parseRunBtn");
+    const parseBtnIcon = document.getElementById("parseBtnIcon");
+    const parseBtnLabel = document.getElementById("parseBtnLabel");
+    const parseStatus = document.getElementById("parseStatus");
+    const professionsBar = document.getElementById("professionsBar");
+    const professionAddForm = document.getElementById("professionAddForm");
+    const newProfessionInput = document.getElementById("newProfessionInput");
+    const addProfessionBtn = document.getElementById("addProfessionBtn");
+
     const statTotalCount = document.getElementById("statTotalCount");
     const statAvgSalary = document.getElementById("statAvgSalary");
     const statMaxSalary = document.getElementById("statMaxSalary");
     const statRemotePercent = document.getElementById("statRemotePercent");
+    const skillsChart = document.getElementById("skillsChart");
+    const sourcesChart = document.getElementById("sourcesChart");
 
-    // Фильтры
     const searchQuery = document.getElementById("searchQuery");
+    const sourceFilterSelect = document.getElementById("sourceFilterSelect");
     const minSalaryRange = document.getElementById("minSalaryRange");
     const minSalaryInput = document.getElementById("minSalaryInput");
     const minSalaryValue = document.getElementById("minSalaryValue");
@@ -33,7 +42,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const emptyResetBtn = document.getElementById("emptyResetBtn");
     const quickSkillsContainer = document.getElementById("quickSkillsContainer");
 
-    // Модальное окно
+    const vacanciesList = document.getElementById("vacanciesList");
+    const visibleCount = document.getElementById("visibleCount");
+    const emptyState = document.getElementById("emptyState");
+    const emptyStateText = document.getElementById("emptyStateText");
+
     const vacancyModal = document.getElementById("vacancyModal");
     const modalCloseBtn = document.getElementById("modalCloseBtn");
     const modalCompany = document.getElementById("modalCompany");
@@ -41,60 +54,316 @@ document.addEventListener("DOMContentLoaded", () => {
     const modalSalary = document.getElementById("modalSalary");
     const modalLocation = document.getElementById("modalLocation");
     const modalDate = document.getElementById("modalDate");
+    const modalSource = document.getElementById("modalSource");
     const modalSkills = document.getElementById("modalSkills");
     const modalExternalLink = document.getElementById("modalExternalLink");
 
-    // Кнопки шапки
-    const themeToggleBtn = document.getElementById("themeToggleBtn");
-    const themeIcon = document.getElementById("themeIcon");
-    const exportCsvBtn = document.getElementById("exportCsvBtn");
+    const SVG_ICONS = {
+        edit: `<svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`,
+        trash: `<svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>`,
+        arrowUpRight: `<svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>`
+    };
 
-    // ----------------------------------------------------
-    // Управление темой оформления
-    // ----------------------------------------------------
-    const savedTheme = localStorage.getItem("devjobs_theme") || "dark";
-    document.documentElement.setAttribute("data-theme", savedTheme);
-    themeIcon.textContent = savedTheme === "dark" ? "☀️" : "🌙";
+    bootstrap();
 
-    themeToggleBtn.addEventListener("click", () => {
-        const currentTheme = document.documentElement.getAttribute("data-theme");
-        const newTheme = currentTheme === "dark" ? "light" : "dark";
-        document.documentElement.setAttribute("data-theme", newTheme);
-        localStorage.setItem("devjobs_theme", newTheme);
-        themeIcon.textContent = newTheme === "dark" ? "☀️" : "🌙";
+    async function bootstrap() {
+        if (window.LAST_UPDATED) {
+            lastUpdatedBadge.textContent = `Обновлено: ${window.LAST_UPDATED}`;
+        }
+
+        const isHttp = window.location.protocol === "http:" || window.location.protocol === "https:";
+        if (isHttp) {
+            try {
+                const [vacRes, profRes] = await Promise.all([
+                    fetch("/api/vacancies", { cache: "no-store" }),
+                    fetch("/api/professions", { cache: "no-store" })
+                ]);
+
+                if (vacRes.ok && profRes.ok) {
+                    const vacData = await vacRes.json();
+                    const profData = await profRes.json();
+                    serverAvailable = true;
+                    allVacancies = Array.isArray(vacData.vacancies) ? vacData.vacancies : [];
+                    professions = Array.isArray(profData.professions) ? profData.professions : professions;
+                    if (vacData.last_updated) {
+                        lastUpdatedBadge.textContent = `Обновлено: ${vacData.last_updated}`;
+                    }
+                }
+            } catch (_err) {
+                serverAvailable = false;
+            }
+        }
+
+        configureServerMode();
+        renderProfessionsControls();
+        refreshView();
+    }
+
+    function configureServerMode() {
+        if (serverAvailable) {
+            modeBadge.textContent = "API-сервер активен";
+            parseRunBtn.classList.remove("btn-info-mode");
+            parseRunBtn.classList.add("btn-primary");
+            parseBtnLabel.textContent = "Обновить вакансии";
+            setParseStatus("Выберите профессию и площадку для обновления.", "");
+        } else {
+            modeBadge.textContent = "Автономный режим (data.js)";
+            parseRunBtn.classList.remove("btn-primary");
+            parseRunBtn.classList.add("btn-info-mode");
+            parseBtnLabel.textContent = "Требуется сервер";
+            addProfessionBtn.disabled = true;
+            newProfessionInput.disabled = true;
+            setParseStatus("Страница открыта из файла. Для парсинга запустите: python server.py", "warn");
+        }
+    }
+
+    function setParseStatus(text, level) {
+        parseStatus.textContent = text;
+        parseStatus.className = "parse-status";
+        if (level === "accent") parseStatus.classList.add("status-accent");
+        if (level === "warn") parseStatus.classList.add("status-warn");
+        if (level === "error") parseStatus.classList.add("status-error");
+    }
+
+    function setLoadingState(loading) {
+        parseRunBtn.disabled = loading;
+        if (loading) {
+            parseBtnIcon.classList.add("is-spinning");
+            parseBtnLabel.textContent = "Загрузка...";
+        } else {
+            parseBtnIcon.classList.remove("is-spinning");
+            parseBtnLabel.textContent = serverAvailable ? "Обновить вакансии" : "Требуется сервер";
+        }
+    }
+
+    function renderProfessionsControls() {
+        const previousSelection = parseQuerySelect.value;
+        parseQuerySelect.innerHTML = "";
+
+        const allOption = document.createElement("option");
+        allOption.value = "";
+        allOption.textContent = "Все запросы";
+        parseQuerySelect.appendChild(allOption);
+
+        professions.forEach(prof => {
+            const option = document.createElement("option");
+            option.value = prof;
+            option.textContent = prof;
+            parseQuerySelect.appendChild(option);
+        });
+
+        if (previousSelection && professions.includes(previousSelection)) {
+            parseQuerySelect.value = previousSelection;
+        } else if (professions.length > 0 && previousSelection !== "") {
+            parseQuerySelect.value = professions[0];
+        }
+
+        renderProfessionsChips();
+    }
+
+    function renderProfessionsChips() {
+        professionsBar.innerHTML = "";
+        const selected = parseQuerySelect.value;
+
+        professions.forEach(prof => {
+            const chip = document.createElement("div");
+            chip.className = `prof-chip${selected === prof ? " active" : ""}`;
+
+            const selectBtn = document.createElement("button");
+            selectBtn.type = "button";
+            selectBtn.className = "prof-chip-select";
+            selectBtn.textContent = prof;
+            selectBtn.addEventListener("click", () => {
+                parseQuerySelect.value = prof;
+                renderProfessionsChips();
+            });
+            chip.appendChild(selectBtn);
+
+            if (serverAvailable) {
+                const actions = document.createElement("div");
+                actions.className = "prof-chip-actions";
+
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = "prof-icon-btn";
+                editBtn.title = `Изменить "${prof}"`;
+                editBtn.innerHTML = SVG_ICONS.edit;
+                editBtn.addEventListener("click", () => editProfession(prof));
+
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "prof-icon-btn delete";
+                delBtn.title = `Удалить "${prof}"`;
+                delBtn.innerHTML = SVG_ICONS.trash;
+                delBtn.addEventListener("click", () => deleteProfession(prof));
+
+                actions.appendChild(editBtn);
+                actions.appendChild(delBtn);
+                chip.appendChild(actions);
+            }
+
+            professionsBar.appendChild(chip);
+        });
+    }
+
+    parseQuerySelect.addEventListener("change", renderProfessionsChips);
+
+    parseSourceSelect.addEventListener("change", () => {
+        parsePagesSelect.disabled = parseSourceSelect.value === "local";
     });
 
-    // ----------------------------------------------------
-    // Проверка наличия данных
-    // ----------------------------------------------------
-    if (window.LAST_UPDATED) {
-        lastUpdatedBadge.textContent = `Обновлено: ${window.LAST_UPDATED}`;
-    }
+    professionAddForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!serverAvailable) {
+            setParseStatus("Редактирование доступно при запущенном python server.py", "warn");
+            return;
+        }
 
-    if (!allVacancies || allVacancies.length === 0) {
-        // Попытка асинхронно подгрузить JSON, если страница открыта через веб-сервер
-        fetch("../data/vacancies.json")
-            .then(res => res.json())
-            .then(data => {
-                allVacancies = data;
-                initApp();
-            })
-            .catch(() => {
-                showEmptyPlaceholder("Данные ещё не собраны. Запустите парсер через консоль: python main.py");
+        const name = newProfessionInput.value.trim();
+        if (!name) return;
+
+        try {
+            const res = await fetch("/api/professions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "add", name })
             });
-    } else {
-        initApp();
+            const data = await res.json();
+            if (!res.ok) {
+                setParseStatus(data.error || "Ошибка добавления профессии", "error");
+                return;
+            }
+            professions = data.professions || professions;
+            newProfessionInput.value = "";
+            renderProfessionsControls();
+            parseQuerySelect.value = name;
+            renderProfessionsChips();
+            setParseStatus(`Добавлена профессия: ${name}`, "accent");
+        } catch (err) {
+            setParseStatus(`Ошибка сети: ${err.message}`, "error");
+        }
+    });
+
+    async function editProfession(oldName) {
+        const nextName = window.prompt("Новое название профессии:", oldName);
+        if (nextName === null) return;
+        const cleaned = nextName.trim();
+        if (!cleaned || cleaned === oldName) return;
+
+        try {
+            const res = await fetch("/api/professions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "edit", old_name: oldName, new_name: cleaned })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setParseStatus(data.error || "Не удалось обновить профессию", "error");
+                return;
+            }
+            professions = data.professions || professions;
+            renderProfessionsControls();
+            parseQuerySelect.value = cleaned;
+            renderProfessionsChips();
+            setParseStatus(`Обновлено: ${oldName} -> ${cleaned}`, "accent");
+        } catch (err) {
+            setParseStatus(`Ошибка сети: ${err.message}`, "error");
+        }
     }
 
-    function initApp() {
+    async function deleteProfession(name) {
+        try {
+            const res = await fetch("/api/professions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "delete", name })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setParseStatus(data.error || "Не удалось удалить профессию", "error");
+                return;
+            }
+            professions = data.professions || [];
+            renderProfessionsControls();
+            setParseStatus(`Удалена профессия: ${name}`, "");
+        } catch (err) {
+            setParseStatus(`Ошибка сети: ${err.message}`, "error");
+        }
+    }
+
+    parseRunBtn.addEventListener("click", async () => {
+        if (!serverAvailable) {
+            setParseStatus("Сервер не запущен. Выполните в терминале: python server.py", "warn");
+            return;
+        }
+
+        const query = parseQuerySelect.value;
+        const source = parseSourceSelect.value;
+        const pages = parseInt(parsePagesSelect.value, 10) || 1;
+
+        setLoadingState(true);
+        setParseStatus(`Сбор данных (${source}, "${query || "все"}")...`, "accent");
+
+        try {
+            const res = await fetch("/api/parse", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query, source, pages })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setParseStatus(data.error || "Ошибка запуска парсера", "error");
+                return;
+            }
+
+            allVacancies = Array.isArray(data.vacancies) ? data.vacancies : allVacancies;
+            if (data.last_updated) {
+                lastUpdatedBadge.textContent = `Обновлено: ${data.last_updated}`;
+            }
+            refreshView();
+
+            if (Array.isArray(data.errors) && data.errors.length > 0 && data.fetched === 0) {
+                setParseStatus(data.errors[0], "error");
+            } else if (Array.isArray(data.errors) && data.errors.length > 0) {
+                setParseStatus(
+                    `Получено ${data.fetched}, добавлено ${data.added}. Частичные ошибки: ${data.errors.join("; ")}`,
+                    "warn"
+                );
+            } else {
+                setParseStatus(`Получено: ${data.fetched}, добавлено новых: ${data.added}, всего: ${data.total}`, "accent");
+            }
+        } catch (err) {
+            setParseStatus(`Сбой запроса к серверу: ${err.message}`, "error");
+        } finally {
+            setLoadingState(false);
+        }
+    });
+
+    function refreshView() {
+        populateSourceFilter();
         buildQuickSkillsCloud();
         updateGlobalMetrics();
+        renderCharts();
         applyFiltersAndRender();
     }
 
-    // ----------------------------------------------------
-    // Подсчёт глобальных метрик
-    // ----------------------------------------------------
+    function populateSourceFilter() {
+        const currentVal = sourceFilterSelect.value;
+        const uniqueSources = Array.from(new Set(allVacancies.map(v => v.source).filter(Boolean))).sort();
+
+        sourceFilterSelect.innerHTML = `<option value="ALL">Все площадки</option>`;
+        uniqueSources.forEach(src => {
+            const opt = document.createElement("option");
+            opt.value = src;
+            opt.textContent = src;
+            sourceFilterSelect.appendChild(opt);
+        });
+
+        if (uniqueSources.includes(currentVal)) {
+            sourceFilterSelect.value = currentVal;
+        }
+    }
+
     function updateGlobalMetrics() {
         const total = allVacancies.length;
         statTotalCount.textContent = total;
@@ -113,37 +382,90 @@ document.addEventListener("DOMContentLoaded", () => {
             statMaxSalary.textContent = "—";
         }
 
-        const remoteCount = allVacancies.filter(v => 
-            v.location && v.location.toLowerCase().includes("удален")
-        ).length;
+        const remoteCount = allVacancies.filter(v => {
+            const loc = (v.location || "").toLowerCase();
+            return loc.includes("удален") || loc.includes("удалён") || loc.includes("remote");
+        }).length;
         const remotePercent = total > 0 ? Math.round((remoteCount / total) * 100) : 0;
         statRemotePercent.textContent = `${remotePercent}%`;
     }
 
-    // ----------------------------------------------------
-    // Облако популярных навыков
-    // ----------------------------------------------------
+    function renderBarChart(container, entries) {
+        container.innerHTML = "";
+        if (entries.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "chart-empty";
+            empty.textContent = "Недостаточно данных";
+            container.appendChild(empty);
+            return;
+        }
+
+        const maxVal = Math.max(...entries.map(([, count]) => count), 1);
+        entries.forEach(([label, count]) => {
+            const row = document.createElement("div");
+            row.className = "bar-row";
+
+            const nameEl = document.createElement("span");
+            nameEl.className = "bar-label";
+            nameEl.title = label;
+            nameEl.textContent = label;
+
+            const track = document.createElement("div");
+            track.className = "bar-track";
+            const fill = document.createElement("div");
+            fill.className = "bar-fill";
+            fill.style.width = `${Math.round((count / maxVal) * 100)}%`;
+            track.appendChild(fill);
+
+            const countEl = document.createElement("span");
+            countEl.className = "bar-count";
+            countEl.textContent = count;
+
+            row.appendChild(nameEl);
+            row.appendChild(track);
+            row.appendChild(countEl);
+            container.appendChild(row);
+        });
+    }
+
+    function renderCharts() {
+        const skillCounts = {};
+        const sourceCounts = {};
+
+        allVacancies.forEach(v => {
+            if (v.source) {
+                sourceCounts[v.source] = (sourceCounts[v.source] || 0) + 1;
+            }
+            (v.skills || []).forEach(skill => {
+                const s = skill.trim();
+                if (s) skillCounts[s] = (skillCounts[s] || 0) + 1;
+            });
+        });
+
+        const topSkills = Object.entries(skillCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        const topSources = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1]);
+
+        renderBarChart(skillsChart, topSkills);
+        renderBarChart(sourcesChart, topSources);
+    }
+
     function buildQuickSkillsCloud() {
         const skillCounts = {};
         allVacancies.forEach(v => {
             (v.skills || []).forEach(skill => {
                 const s = skill.trim();
-                skillCounts[s] = (skillCounts[s] || 0) + 1;
+                if (s) skillCounts[s] = (skillCounts[s] || 0) + 1;
             });
         });
 
-        // Топ 12 популярных навыков
-        const sortedSkills = Object.entries(skillCounts)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 12);
-
+        const sortedSkills = Object.entries(skillCounts).sort((a, b) => b[1] - a[1]).slice(0, 12);
         quickSkillsContainer.innerHTML = "";
+
         sortedSkills.forEach(([skill, count]) => {
             const tag = document.createElement("button");
             tag.type = "button";
-            tag.className = "skill-tag";
+            tag.className = `skill-tag${selectedSkillTag === skill ? " active" : ""}`;
             tag.textContent = `${skill} (${count})`;
-            tag.dataset.skill = skill;
 
             tag.addEventListener("click", () => {
                 if (selectedSkillTag === skill) {
@@ -161,42 +483,38 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // ----------------------------------------------------
-    // Фильтрация и сортировка
-    // ----------------------------------------------------
     function applyFiltersAndRender() {
         const queryText = (searchQuery.value || "").toLowerCase().trim();
+        const selectedSource = sourceFilterSelect.value;
         const minSal = parseInt(minSalaryInput.value, 10) || 0;
         const selectedCurrency = currencySelect.value;
         const includeNoSalary = includeNoSalaryCheck.checked;
         const sortMode = sortSelect.value;
 
         filteredVacancies = allVacancies.filter(vac => {
-            // 1. Поиск по тексту (название, компания, стек, город)
             if (queryText) {
                 const inTitle = (vac.title || "").toLowerCase().includes(queryText);
                 const inCompany = (vac.company || "").toLowerCase().includes(queryText);
                 const inLocation = (vac.location || "").toLowerCase().includes(queryText);
                 const inSkills = (vac.skills || []).some(s => s.toLowerCase().includes(queryText));
-                if (!inTitle && !inCompany && !inLocation && !inSkills) {
-                    return false;
-                }
+                if (!inTitle && !inCompany && !inLocation && !inSkills) return false;
             }
 
-            // 2. Выбранный быстрый тег
+            if (selectedSource !== "ALL" && vac.source !== selectedSource) {
+                return false;
+            }
+
             if (selectedSkillTag) {
-                const hasSkill = (vac.skills || []).some(s => 
-                    s.toLowerCase() === selectedSkillTag.toLowerCase()
+                const hasSkill = (vac.skills || []).some(
+                    s => s.toLowerCase() === selectedSkillTag.toLowerCase()
                 );
                 if (!hasSkill) return false;
             }
 
-            // 3. Валюта
-            if (selectedCurrency !== "ALL") {
-                if (vac.currency !== selectedCurrency) return false;
+            if (selectedCurrency !== "ALL" && vac.currency !== selectedCurrency) {
+                return false;
             }
 
-            // 4. Минимальная зарплата
             const hasSalary = vac.salary_from !== null || vac.salary_to !== null;
             if (!hasSalary) {
                 if (!includeNoSalary) return false;
@@ -208,20 +526,25 @@ document.addEventListener("DOMContentLoaded", () => {
             return true;
         });
 
-        // Сортировка
         filteredVacancies.sort((a, b) => {
             if (sortMode === "salary_desc") {
                 const aSal = a.average_salary !== null ? a.average_salary : -Infinity;
                 const bSal = b.average_salary !== null ? b.average_salary : -Infinity;
                 return bSal - aSal;
-            } else if (sortMode === "salary_asc") {
+            }
+            if (sortMode === "salary_asc") {
                 const aSal = a.average_salary !== null ? a.average_salary : Infinity;
                 const bSal = b.average_salary !== null ? b.average_salary : Infinity;
                 return aSal - bSal;
-            } else if (sortMode === "title_asc") {
+            }
+            if (sortMode === "title_asc") {
                 return (a.title || "").localeCompare(b.title || "");
-            } else if (sortMode === "company_asc") {
+            }
+            if (sortMode === "company_asc") {
                 return (a.company || "").localeCompare(b.company || "");
+            }
+            if (sortMode === "source_asc") {
+                return (a.source || "").localeCompare(b.source || "");
             }
             return 0;
         });
@@ -229,14 +552,14 @@ document.addEventListener("DOMContentLoaded", () => {
         renderVacancies();
     }
 
-    // ----------------------------------------------------
-    // Отрисовка списка карточек вакансий
-    // ----------------------------------------------------
     function renderVacancies() {
         visibleCount.textContent = filteredVacancies.length;
 
         if (filteredVacancies.length === 0) {
             vacanciesList.innerHTML = "";
+            emptyStateText.textContent = allVacancies.length === 0
+                ? "База вакансий пуста. Запустите парсинг через панель управления или CLI."
+                : "Измените параметры поиска или сбросьте фильтры.";
             emptyState.style.display = "flex";
             return;
         }
@@ -250,9 +573,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const hasSal = vac.salary_from !== null || vac.salary_to !== null;
             const salaryClass = hasSal ? "salary-badge" : "salary-badge no-salary";
-
-            const skillsHtml = (vac.skills || []).slice(0, 6).map(s => 
-                `<span class="skill-chip">${escapeHtml(s)}</span>`
+            const skillsHtml = (vac.skills || []).slice(0, 6).map(
+                s => `<span class="skill-chip">${escapeHtml(s)}</span>`
             ).join("");
 
             card.innerHTML = `
@@ -261,39 +583,34 @@ document.addEventListener("DOMContentLoaded", () => {
                         <h3 class="vacancy-title">${escapeHtml(vac.title)}</h3>
                         <div class="company-meta">
                             <span class="company-name">${escapeHtml(vac.company)}</span>
-                            <span class="meta-dot">•</span>
-                            <span class="location">${escapeHtml(vac.location || "Удаленно / Офис")}</span>
+                            <span class="source-badge">${escapeHtml(vac.source || "Habr Career")}</span>
+                            <span>${escapeHtml(vac.location || "Не указано")}</span>
                         </div>
                     </div>
-                    <div class="${salaryClass}">${escapeHtml(vac.salary_formatted || "Не указана")}</div>
+                    <div class="${salaryClass}">${escapeHtml(vac.salary_formatted || "Зарплата не указана")}</div>
                 </div>
-
-                <div class="skills-list">
-                    ${skillsHtml}
-                </div>
-
+                <div class="skills-list">${skillsHtml}</div>
                 <div class="vacancy-footer">
-                    <span>${escapeHtml(vac.source || "Хабр Карьера")} • ${escapeHtml(vac.date || "Свежая")}</span>
-                    <button class="btn-link view-details-link">Подробнее ↗</button>
+                    <span>${escapeHtml(vac.date || "Актуальная")}</span>
+                    <button type="button" class="btn-link">
+                        <span>Подробнее</span>
+                        ${SVG_ICONS.arrowUpRight}
+                    </button>
                 </div>
             `;
 
-            // Клик по карточке открывает модальное окно
             card.addEventListener("click", () => openModal(vac));
             vacanciesList.appendChild(card);
         });
     }
 
-    // ----------------------------------------------------
-    // Модальное окно деталей вакансии
-    // ----------------------------------------------------
     function openModal(vac) {
-        modalCompany.textContent = vac.company;
-        modalTitle.textContent = vac.title;
+        modalCompany.textContent = vac.company || "Компания не указана";
+        modalTitle.textContent = vac.title || "Без названия";
         modalSalary.textContent = vac.salary_formatted || "Зарплата не указана";
-        modalLocation.textContent = vac.location || "Локация не указана";
-        modalDate.textContent = vac.date || "Дата не указана";
-        modalSource.textContent = vac.source || "Хабр Карьера";
+        modalLocation.textContent = vac.location || "Не указано";
+        modalDate.textContent = vac.date || "Не указана";
+        modalSource.textContent = vac.source || "Habr Career";
 
         modalSkills.innerHTML = "";
         (vac.skills || []).forEach(s => {
@@ -327,9 +644,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // ----------------------------------------------------
-    // Синхронизация слайдера и инпута минимальной зарплаты
-    // ----------------------------------------------------
     minSalaryRange.addEventListener("input", (e) => {
         const val = parseInt(e.target.value, 10);
         minSalaryInput.value = val === 0 ? "" : val;
@@ -338,22 +652,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     minSalaryInput.addEventListener("input", (e) => {
-        const val = parseInt(e.target.value, 10) || 0;
-        minSalaryRange.value = val;
+        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+        minSalaryRange.value = Math.min(val, 450000);
         minSalaryValue.textContent = val === 0 ? "Любая" : `от ${val.toLocaleString("ru-RU")} ₽`;
         applyFiltersAndRender();
     });
 
-    // ----------------------------------------------------
-    // Слушатели событий фильтров
-    // ----------------------------------------------------
-    searchQuery.addEventListener("input", debounce(applyFiltersAndRender, 200));
+    searchQuery.addEventListener("input", debounce(applyFiltersAndRender, 180));
+    sourceFilterSelect.addEventListener("change", applyFiltersAndRender);
     currencySelect.addEventListener("change", applyFiltersAndRender);
     includeNoSalaryCheck.addEventListener("change", applyFiltersAndRender);
     sortSelect.addEventListener("change", applyFiltersAndRender);
 
     function resetFilters() {
         searchQuery.value = "";
+        sourceFilterSelect.value = "ALL";
         minSalaryRange.value = 0;
         minSalaryInput.value = "";
         minSalaryValue.textContent = "Любая";
@@ -368,42 +681,44 @@ document.addEventListener("DOMContentLoaded", () => {
     resetFiltersBtn.addEventListener("click", resetFilters);
     emptyResetBtn.addEventListener("click", resetFilters);
 
-    // ----------------------------------------------------
-    // Экспорт текущей выборки в CSV прямо из браузера
-    // ----------------------------------------------------
     exportCsvBtn.addEventListener("click", () => {
         if (filteredVacancies.length === 0) {
-            alert("Нет вакансий для экспорта.");
+            setParseStatus("Нет вакансий для экспорта.", "warn");
             return;
         }
 
-        const headers = ["ID", "Название", "Компания", "Зарплата от", "Зарплата до", "Валюта", "Отображение зарплаты", "Стек", "Локация", "Ссылка"];
+        const headers = [
+            "ID", "Название", "Компания", "Зарплата от", "Зарплата до",
+            "Валюта", "Отображение зарплаты", "Стек", "Локация", "Источник", "Ссылка"
+        ];
         const rows = filteredVacancies.map(v => [
-            `"${v.id}"`,
-            `"${(v.title || '').replace(/"/g, '""')}"`,
-            `"${(v.company || '').replace(/"/g, '""')}"`,
+            `"${escapeCsv(v.id)}"`,
+            `"${escapeCsv(v.title)}"`,
+            `"${escapeCsv(v.company)}"`,
             v.salary_from !== null ? v.salary_from : "",
             v.salary_to !== null ? v.salary_to : "",
-            `"${v.currency || 'RUB'}"`,
-            `"${(v.salary_formatted || '').replace(/"/g, '""')}"`,
-            `"${(v.skills || []).join(', ').replace(/"/g, '""')}"`,
-            `"${(v.location || '').replace(/"/g, '""')}"`,
-            `"${(v.link || '').replace(/"/g, '""')}"`
+            `"${escapeCsv(v.currency || "RUB")}"`,
+            `"${escapeCsv(v.salary_formatted)}"`,
+            `"${escapeCsv((v.skills || []).join(", "))}"`,
+            `"${escapeCsv(v.location)}"`,
+            `"${escapeCsv(v.source)}"`,
+            `"${escapeCsv(v.link)}"`
         ]);
 
         const csvContent = "\uFEFF" + [headers.join(";"), ...rows.map(r => r.join(";"))].join("\r\n");
         const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `vacancies_export_${Date.now()}.csv`;
-        a.click();
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `vacancies_${Date.now()}.csv`;
+        link.click();
         URL.revokeObjectURL(url);
     });
 
-    // ----------------------------------------------------
-    // Вспомогательные функции
-    // ----------------------------------------------------
+    function escapeCsv(value) {
+        return String(value || "").replace(/"/g, '""');
+    }
+
     function escapeHtml(text) {
         if (!text) return "";
         return String(text)
@@ -415,17 +730,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function debounce(fn, delay) {
-        let timeout;
-        return function(...args) {
-            clearTimeout(timeout);
-            timeout = setTimeout(() => fn.apply(this, args), delay);
+        let timer;
+        return function (...args) {
+            clearTimeout(timer);
+            timer = setTimeout(() => fn.apply(this, args), delay);
         };
-    }
-
-    function showEmptyPlaceholder(msg) {
-        visibleCount.textContent = "0";
-        statTotalCount.textContent = "0";
-        emptyState.style.display = "flex";
-        emptyState.querySelector("p").textContent = msg;
     }
 });
