@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevJobs — IT-вакансии</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Шапка приложения -->
+        <header class="navbar">
+            <div class="nav-brand">
+                <div class="logo-icon">💻</div>
+                <div class="brand-text">
+                    <h1>DevJobs Parser</h1>
+                    <span class="badge-sub">Вакансии в IT</span>
+                </div>
+            </div>
+
+            <div class="nav-actions">
+                <span class="last-updated" id="lastUpdatedBadge">Синхронизировано: --</span>
+                <button class="btn btn-outline" id="themeToggleBtn" title="Переключить тему оформления">
+                    <span id="themeIcon">☀️</span>
+                </button>
+                <button class="btn btn-primary" id="exportCsvBtn" title="Скачать текущую выборку в CSV">
+                    📥 Скачать CSV
+                </button>
+            </div>
+        </header>
+
+        <!-- Статистические метрики -->
+        <section class="metrics-grid" id="metricsContainer">
+            <div class="metric-card">
+                <div class="metric-icon">📋</div>
+                <div class="metric-info">
+                    <span class="metric-label">Всего вакансий</span>
+                    <strong class="metric-value" id="statTotalCount">0</strong>
+                </div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-icon">💰</div>
+                <div class="metric-info">
+                    <span class="metric-label">Средняя зарплата (RUB)</span>
+                    <strong class="metric-value" id="statAvgSalary">0 ₽</strong>
+                </div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-icon">🚀</div>
+                <div class="metric-info">
+                    <span class="metric-label">Максимальная планка</span>
+                    <strong class="metric-value" id="statMaxSalary">0 ₽</strong>
+                </div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-icon">🏠</div>
+                <div class="metric-info">
+                    <span class="metric-label">Удалённый формат</span>
+                    <strong class="metric-value" id="statRemotePercent">0%</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- Основная рабочая область с фильтрами и списком -->
+        <main class="main-content">
+            <!-- Боковая панель фильтров -->
+            <aside class="sidebar-filters">
+                <div class="filter-card">
+                    <div class="filter-header">
+                        <h2>Фильтры поиска</h2>
+                        <button class="btn-link" id="resetFiltersBtn">Сбросить</button>
+                    </div>
+
+                    <!-- Поиск по ключевому слову -->
+                    <div class="form-group">
+                        <label for="searchQuery">Специальность или компания</label>
+                        <div class="input-with-icon">
+                            <span class="input-icon">🔍</span>
+                            <input type="text" id="searchQuery" placeholder="Python, Django, Яндекс...">
+                        </div>
+                    </div>
+
+                    <!-- Минимальная зарплата -->
+                    <div class="form-group">
+                        <label for="minSalaryInput">
+                            Минимальная зарплата: <span id="minSalaryValue" class="highlight-val">Любая</span>
+                        </label>
+                        <input type="range" id="minSalaryRange" min="0" max="450000" step="10000" value="0">
+                        <input type="number" id="minSalaryInput" placeholder="0" class="num-input">
+                    </div>
+
+                    <!-- Валюта -->
+                    <div class="form-group">
+                        <label for="currencySelect">Валюта дохода</label>
+                        <select id="currencySelect">
+                            <option value="ALL">Все валюты (RUB, USD, KGS, EUR)</option>
+                            <option value="RUB">Рубли (₽ RUB)</option>
+                            <option value="USD">Доллары ($ USD)</option>
+                            <option value="KGS">Сомы (сом KGS)</option>
+                            <option value="EUR">Евро (€ EUR)</option>
+                        </select>
+                    </div>
+
+                    <!-- Чекбокс: без зарплаты -->
+                    <div class="form-group checkbox-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="includeNoSalaryCheck" checked>
+                            <span>Показывать вакансии без указанной з/п</span>
+                        </label>
+                    </div>
+
+                    <!-- Популярные теги навыков -->
+                    <div class="form-group">
+                        <label>Быстрые теги (навыки):</label>
+                        <div class="skills-tags-cloud" id="quickSkillsContainer">
+                            <!-- Заполняется динамически из JS -->
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Каталог вакансий -->
+            <section class="results-area">
+                <!-- Панель управления результатами -->
+                <div class="results-toolbar">
+                    <div class="results-count">
+                        Найдено вакансий: <span id="visibleCount" class="badge-count">0</span>
+                    </div>
+
+                    <div class="sort-controls">
+                        <label for="sortSelect">Сортировка:</label>
+                        <select id="sortSelect">
+                            <option value="salary_desc">По зарплате (сначала высокие)</option>
+                            <option value="salary_asc">По зарплате (сначала низкие)</option>
+                            <option value="title_asc">По специальности (А → Я)</option>
+                            <option value="company_asc">По компании (А → Я)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Контейнер для карточек вакансий -->
+                <div class="vacancies-grid" id="vacanciesList">
+                    <!-- Заполняется через app.js -->
+                </div>
+
+                <!-- Блок заглушки, если ничего не найдено -->
+                <div class="empty-state" id="emptyState">
+                    <div class="empty-icon">🔎</div>
+                    <h3>Ничего не найдено</h3>
+                    <p>Попробуйте смягчить условия поиска, снизить зарплатную планку или выбрать другой навык.</p>
+                    <button class="btn btn-outline" id="emptyResetBtn">Сбросить параметры</button>
+                </div>
+            </section>
+        </main>
+
+        <!-- Подвал -->
+        <footer class="footer">
+            <p>© Nurikor</p>
+        </footer>
+    </div>
+
+    <!-- Модальное окно с деталями вакансии -->
+    <div class="modal-backdrop" id="vacancyModal">
+        <div class="modal-card">
+            <button class="modal-close" id="modalCloseBtn">&times;</button>
+            <div class="modal-header">
+                <span class="modal-company" id="modalCompany">Компания</span>
+                <h2 class="modal-title" id="modalTitle">Название вакансии</h2>
+                <div class="modal-salary" id="modalSalary">Зарплата</div>
+            </div>
+            <div class="modal-body">
+                <div class="modal-meta-row">
+                    <span class="meta-item">📍 <span id="modalLocation">Локация</span></span>
+                    <span class="meta-item">📅 <span id="modalDate">Дата</span></span>
+                    <span class="meta-item">🌐 <span id="modalSource">Хабр Карьера</span></span>
+                </div>
+                <h3>Требуемый стек технологий:</h3>
+                <div class="modal-skills" id="modalSkills"></div>
+            </div>
+            <div class="modal-footer">
+                <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="modalExternalLink">
+                    Перейти к первоисточнику ↗
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- 
+      Подключение скрипта с данными:
+      data.js генерируется Python скриптом (storage.py) в виде window.VACANCIES = [...].
+      Это исключает CORS-ошибки при открытии index.html прямо из проводника файловой системы (file:///).
+    -->
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

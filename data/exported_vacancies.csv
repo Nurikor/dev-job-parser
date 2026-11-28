@@ -1,0 +1,13 @@
+﻿ID;Название вакансии;Компания;Зарплата от;Зарплата до;Валюта;Средняя зарплата;Отображение зарплаты;Стек навыков;Город / Формат;Источник;Ссылка;Дата публикации
+10001;Middle Python / Django Backend Developer;Т-Банк (Тинькофф);180000;260000;RUB;220000;180 000 – 260 000 ₽;Python, Django, PostgreSQL, Docker, Redis;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10001;20 ноября 2026
+10002;Senior Python / FastAPI Architect;VK;320000;450000;RUB;385000;320 000 – 450 000 ₽;Python, FastAPI, Asyncio, Kubernetes, Kafka;Санкт-Петербург • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10002;19 ноября 2026
+10003;Junior Python Developer;Яндекс;90000;130000;RUB;110000;90 000 – 130 000 ₽;Python, Git, SQL, OOP;Москва • Гибрид;Хабр Карьера;https://career.habr.com/vacancies/10003;21 ноября 2026
+10004;Frontend React / TypeScript Разработчик;Kaspi Bank;2000;3500;USD;2750;2 000 – 3 500 $;JavaScript, TypeScript, React, Redux, CSS3;Алматы • Офис / Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10004;18 ноября 2026
+10005;DevOps Engineer / SRE;СберТех;240000;360000;RUB;300000;240 000 – 360 000 ₽;Linux, Docker, Kubernetes, CI/CD, Ansible;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10005;20 ноября 2026
+10006;Data Scientist / ML Engineer;Авито;250000;;RUB;250000;от 250 000 ₽;Python, PyTorch, Pandas, Machine Learning, SQL;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10006;17 ноября 2026
+10007;Fullstack Python/Vue Разработчик;Mad Devs;120000;190000;KGS;155000;120 000 – 190 000 сом;Python, Vue.js, FastAPI, PostgreSQL;Бишкек • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10007;21 ноября 2026
+10008;QA Automation Engineer (Python);Wildberries;150000;220000;RUB;185000;150 000 – 220 000 ₽;Python, Pytest, Selenium, Allure, Git;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10008;19 ноября 2026
+10009;Golang Backend Developer;Ozon;220000;330000;RUB;275000;220 000 – 330 000 ₽;Golang, gRPC, Kafka, PostgreSQL;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10009;20 ноября 2026
+10010;Стажёр Python Backend Разработчик;Positive Technologies;;;RUB;;Зарплата не указана;Python, Linux, Algorithms, Network Basics;Москва • Офис;Хабр Карьера;https://career.habr.com/vacancies/10010;21 ноября 2026
+10011;Java Enterprise Developer;Альфа-Банк;;320000;RUB;320000;до 320 000 ₽;Java, Spring Boot, Hibernate, PostgreSQL;Москва • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10011;16 ноября 2026
+10012;C# / .NET Core Developer;СКБ Контур;160000;240000;RUB;200000;160 000 – 240 000 ₽;C#, .NET, MS SQL, REST API;Екатеринбург • Удаленно;Хабр Карьера;https://career.habr.com/vacancies/10012;15 ноября 2026
