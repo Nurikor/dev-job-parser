@@ -1,19 +1,53 @@
-"""
-Модуль моделей данных.
-Содержит класс Vacancy, инкапсулирующий информацию о вакансии,
-правила фильтрации и преобразования данных.
-"""
+"""Модель данных IT-вакансии с валидацией и нормализацией полей."""
 
-from typing import List, Optional, Dict, Any
+import re
+from typing import Any, Dict, Iterable, List, Optional
+
+
+CURRENCY_ALIASES = {
+    "RUR": "RUB",
+    "RUB": "RUB",
+    "₽": "RUB",
+    "РУБ": "RUB",
+    "РУБ.": "RUB",
+    "РУБЛЕЙ": "RUB",
+    "USD": "USD",
+    "$": "USD",
+    "ДОЛЛ": "USD",
+    "EUR": "EUR",
+    "€": "EUR",
+    "ЕВРО": "EUR",
+    "KGS": "KGS",
+    "СОМ": "KGS",
+    "KZT": "KZT",
+    "₸": "KZT",
+    "ТЕНГЕ": "KZT",
+    "BYN": "BYN",
+    "BYR": "BYN",
+    "UAH": "UAH",
+    "₴": "UAH",
+}
+
+CURRENCY_SYMBOLS = {
+    "RUB": "₽",
+    "USD": "$",
+    "EUR": "€",
+    "KGS": "сом",
+    "KZT": "₸",
+    "BYN": "Br",
+    "UAH": "₴",
+}
+
+
+def _clean_spaces(value: Optional[Any]) -> str:
+    if value is None:
+        return ""
+    text = str(value).replace("\u00a0", " ").replace("\u202f", " ")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 class Vacancy:
-    """
-    Класс, представляющий отдельную IT-вакансию.
-
-    Принцип ООП: Инкапсуляция — данные вакансии и логика работы с ними
-    (расчёт средней зарплаты, форматирование, фильтрация) объединены внутри класса.
-    """
+    """Модель вакансии с инкапсуляцией и нормализацией зарплаты, валюты и текстовых полей."""
 
     def __init__(
         self,
@@ -27,112 +61,261 @@ class Vacancy:
         skills: Optional[List[str]] = None,
         location: str = "Не указано",
         link: str = "",
-        source: str = "Хабр Карьера",
-        date: str = ""
+        source: str = "Habr Career",
+        date: str = "",
     ):
-        self.id = str(id_).strip()
-        self.title = title.strip() if title else "Без названия"
-        self.company = company.strip() if company else "Компания не указана"
-        self.salary_from = int(salary_from) if salary_from is not None else None
-        self.salary_to = int(salary_to) if salary_to is not None else None
-        self.currency = currency.strip().upper() if currency else "RUB"
-        self.salary_text = salary_text.strip() if salary_text else "Зарплата не указана"
-        self.skills = [s.strip() for s in skills if s.strip()] if skills else []
-        self.location = location.strip() if location else "Не указано"
-        self.link = link.strip()
-        self.source = source.strip()
-        self.date = date.strip()
+        self._salary_from: Optional[int] = None
+        self._salary_to: Optional[int] = None
+
+        self.id = id_
+        self.title = title
+        self.company = company
+        self.salary_from = salary_from
+        self.salary_to = salary_to
+        self.currency = currency
+        self.salary_text = salary_text
+        self.skills = skills if skills is not None else []
+        self.location = location
+        self.link = link
+        self.source = source
+        self.date = date
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    @id.setter
+    def id(self, value: Optional[Any]) -> None:
+        self._id = _clean_spaces(value)
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @title.setter
+    def title(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value)
+        self._title = cleaned if cleaned else "Без названия"
+
+    @property
+    def company(self) -> str:
+        return self._company
+
+    @company.setter
+    def company(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value)
+        self._company = cleaned if cleaned else "Компания не указана"
+
+    @staticmethod
+    def _parse_bound(value: Optional[Any], field_name: str) -> Optional[int]:
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            raise ValueError(f"Поле {field_name} должно быть числом")
+        if isinstance(value, str):
+            compact = re.sub(r"[\s\u00a0\u202f]+", "", value)
+            if not compact:
+                return None
+            try:
+                num = int(float(compact))
+            except ValueError as exc:
+                raise ValueError(f"Некорректное значение {field_name}: {value!r}") from exc
+        elif isinstance(value, (int, float)):
+            num = int(value)
+        else:
+            raise ValueError(f"Некорректный тип {field_name}: {type(value).__name__}")
+
+        if num < 0:
+            raise ValueError(f"Поле {field_name} не может быть отрицательным: {num}")
+        return num
+
+    def _normalize_salary_bounds(self) -> None:
+        # Гарантируем salary_from <= salary_to при обеих указанных границах
+        if self._salary_from is not None and self._salary_to is not None:
+            if self._salary_from > self._salary_to:
+                self._salary_from, self._salary_to = self._salary_to, self._salary_from
+
+    @property
+    def salary_from(self) -> Optional[int]:
+        return self._salary_from
+
+    @salary_from.setter
+    def salary_from(self, value: Optional[Any]) -> None:
+        self._salary_from = self._parse_bound(value, "salary_from")
+        self._normalize_salary_bounds()
+
+    @property
+    def salary_to(self) -> Optional[int]:
+        return self._salary_to
+
+    @salary_to.setter
+    def salary_to(self, value: Optional[Any]) -> None:
+        self._salary_to = self._parse_bound(value, "salary_to")
+        self._normalize_salary_bounds()
+
+    @property
+    def currency(self) -> str:
+        return self._currency
+
+    @currency.setter
+    def currency(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value).upper()
+        if not cleaned:
+            self._currency = "RUB"
+        else:
+            self._currency = CURRENCY_ALIASES.get(cleaned, cleaned)
+
+    @property
+    def salary_text(self) -> str:
+        return self._salary_text
+
+    @salary_text.setter
+    def salary_text(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value)
+        self._salary_text = cleaned if cleaned else "Зарплата не указана"
+
+    @property
+    def skills(self) -> List[str]:
+        return list(self._skills)
+
+    @skills.setter
+    def skills(self, value: Optional[Iterable[str]]) -> None:
+        if value is None:
+            self._skills = []
+            return
+        if isinstance(value, str):
+            raw_items = value.split(",")
+        else:
+            raw_items = list(value)
+
+        normalized: List[str] = []
+        seen = set()
+        for item in raw_items:
+            cleaned = _clean_spaces(item)
+            if not cleaned:
+                continue
+            key = cleaned.lower()
+            if key not in seen:
+                seen.add(key)
+                normalized.append(cleaned)
+        self._skills = normalized
+
+    @property
+    def location(self) -> str:
+        return self._location
+
+    @location.setter
+    def location(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value)
+        self._location = cleaned if cleaned else "Не указано"
+
+    @property
+    def link(self) -> str:
+        return self._link
+
+    @link.setter
+    def link(self, value: Optional[str]) -> None:
+        self._link = str(value).strip() if value else ""
+
+    @property
+    def source(self) -> str:
+        return self._source
+
+    @source.setter
+    def source(self, value: Optional[str]) -> None:
+        cleaned = _clean_spaces(value)
+        if not cleaned:
+            raise ValueError("Поле source обязательно и не может быть пустым")
+        self._source = cleaned
+
+    @property
+    def date(self) -> str:
+        return self._date
+
+    @date.setter
+    def date(self, value: Optional[str]) -> None:
+        self._date = _clean_spaces(value)
 
     @property
     def has_salary(self) -> bool:
-        """Возвращает True, если хотя бы одна граница зарплаты указана."""
-        return self.salary_from is not None or self.salary_to is not None
+        return self._salary_from is not None or self._salary_to is not None
 
     @property
     def average_salary(self) -> Optional[float]:
-        """
-        Вычисляет среднюю зарплату для сортировки и аналитики.
-        Если указана только одна граница, возвращает её.
-        """
-        if self.salary_from is not None and self.salary_to is not None:
-            return (self.salary_from + self.salary_to) / 2.0
-        if self.salary_from is not None:
-            return float(self.salary_from)
-        if self.salary_to is not None:
-            return float(self.salary_to)
+        if self._salary_from is not None and self._salary_to is not None:
+            return (self._salary_from + self._salary_to) / 2.0
+        if self._salary_from is not None:
+            return float(self._salary_from)
+        if self._salary_to is not None:
+            return float(self._salary_to)
         return None
 
     @property
     def formatted_salary(self) -> str:
-        """Красивое строковое представление зарплатной вилки с валютой."""
         if not self.has_salary:
             return "Зарплата не указана"
 
-        curr_symbol = {
-            "RUB": "₽",
-            "USD": "$",
-            "EUR": "€",
-            "KGS": "сом",
-            "KZT": "₸"
-        }.get(self.currency, self.currency)
+        curr_symbol = CURRENCY_SYMBOLS.get(self._currency, self._currency)
 
-        if self.salary_from is not None and self.salary_to is not None:
-            return f"{self.salary_from:,} – {self.salary_to:,} {curr_symbol}".replace(",", " ")
-        if self.salary_from is not None:
-            return f"от {self.salary_from:,} {curr_symbol}".replace(",", " ")
-        if self.salary_to is not None:
-            return f"до {self.salary_to:,} {curr_symbol}".replace(",", " ")
-        return self.salary_text
+        if self._salary_from is not None and self._salary_to is not None:
+            if self._salary_from == self._salary_to:
+                return f"{self._salary_from:,} {curr_symbol}".replace(",", " ")
+            return f"{self._salary_from:,} – {self._salary_to:,} {curr_symbol}".replace(",", " ")
+        if self._salary_from is not None:
+            return f"от {self._salary_from:,} {curr_symbol}".replace(",", " ")
+        if self._salary_to is not None:
+            return f"до {self._salary_to:,} {curr_symbol}".replace(",", " ")
+        return self._salary_text
 
     def matches_keyword(self, query: str) -> bool:
-        """
-        Проверяет, содержит ли вакансия (название, компания, стек навыков, город)
-        указанное ключевое слово (без учёта регистра).
-        """
         if not query:
             return True
-        q = query.lower().strip()
-        in_title = q in self.title.lower()
-        in_company = q in self.company.lower()
-        in_location = q in self.location.lower()
-        in_skills = any(q in skill.lower() for skill in self.skills)
-        return in_title or in_company or in_location or in_skills
+        q = _clean_spaces(query).lower()
+        if not q:
+            return True
+        return (
+            q in self._title.lower()
+            or q in self._company.lower()
+            or q in self._location.lower()
+            or q in self._source.lower()
+            or any(q in skill.lower() for skill in self._skills)
+        )
 
-    def matches_salary(self, min_salary: int, include_no_salary: bool = True, include_without_salary: Optional[bool] = None) -> bool:
-        """
-        Проверяет соответствие вакансии минимальной зарплатной планке.
-        Если зарплата не указана, решение зависит от include_no_salary.
-        """
+    def matches_salary(
+        self,
+        min_salary: int,
+        include_no_salary: bool = True,
+        include_without_salary: Optional[bool] = None,
+    ) -> bool:
         allow_no_salary = include_no_salary if include_without_salary is None else include_without_salary
         if not self.has_salary:
             return allow_no_salary
 
-        # Оцениваем максимальную потенциальную зарплату (salary_to или salary_from)
-        candidate_salary = self.salary_to if self.salary_to is not None else self.salary_from
+        candidate_salary = self._salary_to if self._salary_to is not None else self._salary_from
         return candidate_salary >= min_salary
 
     def to_dict(self) -> Dict[str, Any]:
-        """Сериализует объект вакансии в словарь для сохранения в JSON."""
         return {
-            "id": self.id,
-            "title": self.title,
-            "company": self.company,
-            "salary_from": self.salary_from,
-            "salary_to": self.salary_to,
-            "currency": self.currency,
-            "salary_text": self.salary_text,
+            "id": self._id,
+            "title": self._title,
+            "company": self._company,
+            "salary_from": self._salary_from,
+            "salary_to": self._salary_to,
+            "currency": self._currency,
+            "salary_text": self._salary_text,
             "salary_formatted": self.formatted_salary,
             "average_salary": self.average_salary,
-            "skills": self.skills,
-            "location": self.location,
-            "link": self.link,
-            "source": self.source,
-            "date": self.date,
+            "skills": list(self._skills),
+            "location": self._location,
+            "link": self._link,
+            "source": self._source,
+            "date": self._date,
         }
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Vacancy":
-        """Создаёт экземпляр Vacancy из словаря (десериализация из JSON)."""
+        raw_source = data.get("source")
+        source = _clean_spaces(raw_source) if raw_source else "Habr Career"
         return cls(
             id_=data.get("id", ""),
             title=data.get("title", ""),
@@ -144,9 +327,9 @@ class Vacancy:
             skills=data.get("skills", []),
             location=data.get("location", "Не указано"),
             link=data.get("link", ""),
-            source=data.get("source", "Хабр Карьера"),
-            date=data.get("date", "")
+            source=source,
+            date=data.get("date", ""),
         )
 
     def __repr__(self) -> str:
-        return f"<Vacancy {self.id}: {self.title} @ {self.company} ({self.formatted_salary})>"
+        return f"<Vacancy {self._id} [{self._source}]: {self._title} @ {self._company} ({self.formatted_salary})>"

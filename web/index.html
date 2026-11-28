@@ -1,168 +1,287 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DevJobs — IT-вакансии</title>
+    <title>parser-it-job — Мониторинг IT-вакансий</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div class="app-layout">
-        <!-- Шапка приложения -->
         <header class="navbar">
             <div class="nav-brand">
-                <div class="logo-icon">💻</div>
+                <div class="logo-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="16 18 22 12 16 6"></polyline>
+                        <polyline points="8 6 2 12 8 18"></polyline>
+                    </svg>
+                </div>
                 <div class="brand-text">
-                    <h1>DevJobs Parser</h1>
-                    <span class="badge-sub">Вакансии в IT</span>
+                    <h1>parser-it-job</h1>
+                    <span class="badge-sub" id="modeBadge">Локальный режим</span>
                 </div>
             </div>
 
             <div class="nav-actions">
-                <span class="last-updated" id="lastUpdatedBadge">Синхронизировано: --</span>
-                <button class="btn btn-outline" id="themeToggleBtn" title="Переключить тему оформления">
-                    <span id="themeIcon">☀️</span>
-                </button>
-                <button class="btn btn-primary" id="exportCsvBtn" title="Скачать текущую выборку в CSV">
-                    📥 Скачать CSV
+                <span class="last-updated" id="lastUpdatedBadge">Обновлено: --</span>
+                <button type="button" class="btn btn-primary" id="exportCsvBtn">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span>Экспорт CSV</span>
                 </button>
             </div>
         </header>
 
-        <!-- Статистические метрики -->
+        <section class="control-panel" aria-label="Управление сбором данных">
+            <div class="control-panel-header">
+                <div class="control-title-group">
+                    <svg class="icon icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                        <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+                    </svg>
+                    <h2>Сбор вакансий</h2>
+                </div>
+                <div class="parse-status" id="parseStatus" role="status"></div>
+            </div>
+
+            <div class="control-grid">
+                <div class="control-field">
+                    <label for="parseQuerySelect">Профессия / запрос</label>
+                    <select id="parseQuerySelect"></select>
+                </div>
+
+                <div class="control-field">
+                    <label for="parseSourceSelect">Площадка</label>
+                    <select id="parseSourceSelect">
+                        <option value="all">Все площадки</option>
+                        <option value="habr">Habr Career</option>
+                        <option value="hh">HeadHunter</option>
+                        <option value="devkg">DevKG (dev.kg)</option>
+                        <option value="remoteok">RemoteOK</option>
+                        <option value="remotive">Remotive</option>
+                        <option value="arbeitnow">Arbeitnow</option>
+                        <option value="local">Local HTML (офлайн)</option>
+                    </select>
+                </div>
+
+                <div class="control-field control-field-sm">
+                    <label for="parsePagesSelect">Страниц</label>
+                    <select id="parsePagesSelect">
+                        <option value="1">1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                    </select>
+                </div>
+
+                <div class="control-action">
+                    <button type="button" class="btn btn-primary btn-full" id="parseRunBtn">
+                        <svg class="icon icon-sm" id="parseBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="23 4 23 10 17 10"></polyline>
+                            <polyline points="1 20 1 14 7 14"></polyline>
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                        </svg>
+                        <span id="parseBtnLabel">Обновить вакансии</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="professions-manager">
+                <div class="professions-list" id="professionsBar"></div>
+                <form class="profession-add-form" id="professionAddForm">
+                    <input type="text" id="newProfessionInput" placeholder="Добавить профессию..." maxlength="48">
+                    <button type="submit" class="btn btn-outline btn-sm" id="addProfessionBtn">
+                        <svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="12" y1="5" x2="12" y2="19"></line>
+                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                        </svg>
+                        <span>Добавить</span>
+                    </button>
+                </form>
+            </div>
+        </section>
+
         <section class="metrics-grid" id="metricsContainer">
             <div class="metric-card">
-                <div class="metric-icon">📋</div>
+                <div class="metric-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+                        <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
+                    </svg>
+                </div>
                 <div class="metric-info">
                     <span class="metric-label">Всего вакансий</span>
                     <strong class="metric-value" id="statTotalCount">0</strong>
                 </div>
             </div>
             <div class="metric-card">
-                <div class="metric-icon">💰</div>
+                <div class="metric-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="1" x2="12" y2="23"></line>
+                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                    </svg>
+                </div>
                 <div class="metric-info">
-                    <span class="metric-label">Средняя зарплата (RUB)</span>
-                    <strong class="metric-value" id="statAvgSalary">0 ₽</strong>
+                    <span class="metric-label">Средняя з/п (RUB)</span>
+                    <strong class="metric-value" id="statAvgSalary">—</strong>
                 </div>
             </div>
             <div class="metric-card">
-                <div class="metric-icon">🚀</div>
+                <div class="metric-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                        <polyline points="17 6 23 6 23 12"></polyline>
+                    </svg>
+                </div>
                 <div class="metric-info">
-                    <span class="metric-label">Максимальная планка</span>
-                    <strong class="metric-value" id="statMaxSalary">0 ₽</strong>
+                    <span class="metric-label">Максимум (RUB)</span>
+                    <strong class="metric-value" id="statMaxSalary">—</strong>
                 </div>
             </div>
             <div class="metric-card">
-                <div class="metric-icon">🏠</div>
+                <div class="metric-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="2" y1="12" x2="22" y2="12"></line>
+                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                    </svg>
+                </div>
                 <div class="metric-info">
-                    <span class="metric-label">Удалённый формат</span>
+                    <span class="metric-label">Удалённо</span>
                     <strong class="metric-value" id="statRemotePercent">0%</strong>
                 </div>
             </div>
         </section>
 
-        <!-- Основная рабочая область с фильтрами и списком -->
+        <section class="charts-grid" aria-label="Аналитика">
+            <div class="chart-card">
+                <div class="chart-header">
+                    <h3>Топ навыков</h3>
+                    <span class="chart-subtitle">частота в базе</span>
+                </div>
+                <div class="bar-chart" id="skillsChart"></div>
+            </div>
+            <div class="chart-card">
+                <div class="chart-header">
+                    <h3>Распределение по площадкам</h3>
+                    <span class="chart-subtitle">источники данных</span>
+                </div>
+                <div class="bar-chart" id="sourcesChart"></div>
+            </div>
+        </section>
+
         <main class="main-content">
-            <!-- Боковая панель фильтров -->
             <aside class="sidebar-filters">
                 <div class="filter-card">
                     <div class="filter-header">
-                        <h2>Фильтры поиска</h2>
-                        <button class="btn-link" id="resetFiltersBtn">Сбросить</button>
+                        <h2>Фильтры</h2>
+                        <button type="button" class="btn-link" id="resetFiltersBtn">Сбросить</button>
                     </div>
 
-                    <!-- Поиск по ключевому слову -->
                     <div class="form-group">
-                        <label for="searchQuery">Специальность или компания</label>
+                        <label for="searchQuery">Поиск</label>
                         <div class="input-with-icon">
-                            <span class="input-icon">🔍</span>
-                            <input type="text" id="searchQuery" placeholder="Python, Django, Яндекс...">
+                            <span class="input-icon" aria-hidden="true">
+                                <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="11" cy="11" r="8"></circle>
+                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                </svg>
+                            </span>
+                            <input type="text" id="searchQuery" placeholder="Должность, компания, город...">
                         </div>
                     </div>
 
-                    <!-- Минимальная зарплата -->
                     <div class="form-group">
-                        <label for="minSalaryInput">
-                            Минимальная зарплата: <span id="minSalaryValue" class="highlight-val">Любая</span>
-                        </label>
-                        <input type="range" id="minSalaryRange" min="0" max="450000" step="10000" value="0">
-                        <input type="number" id="minSalaryInput" placeholder="0" class="num-input">
-                    </div>
-
-                    <!-- Валюта -->
-                    <div class="form-group">
-                        <label for="currencySelect">Валюта дохода</label>
-                        <select id="currencySelect">
-                            <option value="ALL">Все валюты (RUB, USD, KGS, EUR)</option>
-                            <option value="RUB">Рубли (₽ RUB)</option>
-                            <option value="USD">Доллары ($ USD)</option>
-                            <option value="KGS">Сомы (сом KGS)</option>
-                            <option value="EUR">Евро (€ EUR)</option>
+                        <label for="sourceFilterSelect">Площадка</label>
+                        <select id="sourceFilterSelect">
+                            <option value="ALL">Все площадки</option>
                         </select>
                     </div>
 
-                    <!-- Чекбокс: без зарплаты -->
+                    <div class="form-group">
+                        <label for="minSalaryInput">
+                            Минимальная з/п: <span id="minSalaryValue" class="highlight-val">Любая</span>
+                        </label>
+                        <input type="range" id="minSalaryRange" min="0" max="450000" step="10000" value="0">
+                        <input type="number" id="minSalaryInput" placeholder="0" min="0" class="num-input">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="currencySelect">Валюта</label>
+                        <select id="currencySelect">
+                            <option value="ALL">Все валюты</option>
+                            <option value="RUB">RUB (₽)</option>
+                            <option value="USD">USD ($)</option>
+                            <option value="EUR">EUR (€)</option>
+                            <option value="KGS">KGS (сом)</option>
+                            <option value="KZT">KZT (₸)</option>
+                        </select>
+                    </div>
+
                     <div class="form-group checkbox-group">
                         <label class="checkbox-label">
                             <input type="checkbox" id="includeNoSalaryCheck" checked>
-                            <span>Показывать вакансии без указанной з/п</span>
+                            <span>Показывать без указанной з/п</span>
                         </label>
                     </div>
 
-                    <!-- Популярные теги навыков -->
                     <div class="form-group">
-                        <label>Быстрые теги (навыки):</label>
-                        <div class="skills-tags-cloud" id="quickSkillsContainer">
-                            <!-- Заполняется динамически из JS -->
-                        </div>
+                        <label>Навыки</label>
+                        <div class="skills-tags-cloud" id="quickSkillsContainer"></div>
                     </div>
                 </div>
             </aside>
 
-            <!-- Каталог вакансий -->
             <section class="results-area">
-                <!-- Панель управления результатами -->
                 <div class="results-toolbar">
                     <div class="results-count">
-                        Найдено вакансий: <span id="visibleCount" class="badge-count">0</span>
+                        Найдено: <span id="visibleCount" class="badge-count">0</span>
                     </div>
 
                     <div class="sort-controls">
-                        <label for="sortSelect">Сортировка:</label>
+                        <label for="sortSelect">Сортировка</label>
                         <select id="sortSelect">
-                            <option value="salary_desc">По зарплате (сначала высокие)</option>
-                            <option value="salary_asc">По зарплате (сначала низкие)</option>
-                            <option value="title_asc">По специальности (А → Я)</option>
-                            <option value="company_asc">По компании (А → Я)</option>
+                            <option value="salary_desc">Зарплата: по убыванию</option>
+                            <option value="salary_asc">Зарплата: по возрастанию</option>
+                            <option value="title_asc">Должность: А-Я</option>
+                            <option value="company_asc">Компания: А-Я</option>
+                            <option value="source_asc">Площадка: А-Я</option>
                         </select>
                     </div>
                 </div>
 
-                <!-- Контейнер для карточек вакансий -->
-                <div class="vacancies-grid" id="vacanciesList">
-                    <!-- Заполняется через app.js -->
-                </div>
+                <div class="vacancies-grid" id="vacanciesList"></div>
 
-                <!-- Блок заглушки, если ничего не найдено -->
                 <div class="empty-state" id="emptyState">
-                    <div class="empty-icon">🔎</div>
+                    <div class="empty-icon" aria-hidden="true">
+                        <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                    </div>
                     <h3>Ничего не найдено</h3>
-                    <p>Попробуйте смягчить условия поиска, снизить зарплатную планку или выбрать другой навык.</p>
-                    <button class="btn btn-outline" id="emptyResetBtn">Сбросить параметры</button>
+                    <p id="emptyStateText">Измените параметры поиска или сбросьте фильтры.</p>
+                    <button type="button" class="btn btn-outline" id="emptyResetBtn">Сбросить фильтры</button>
                 </div>
             </section>
         </main>
 
-        <!-- Подвал -->
         <footer class="footer">
-            <p>© Nurikor</p>
+            <span>parser-it-job</span>
         </footer>
     </div>
 
-    <!-- Модальное окно с деталями вакансии -->
     <div class="modal-backdrop" id="vacancyModal">
-        <div class="modal-card">
-            <button class="modal-close" id="modalCloseBtn">&times;</button>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+            <button type="button" class="modal-close" id="modalCloseBtn" aria-label="Закрыть">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+            </button>
             <div class="modal-header">
                 <span class="modal-company" id="modalCompany">Компания</span>
                 <h2 class="modal-title" id="modalTitle">Название вакансии</h2>
@@ -170,26 +289,47 @@
             </div>
             <div class="modal-body">
                 <div class="modal-meta-row">
-                    <span class="meta-item">📍 <span id="modalLocation">Локация</span></span>
-                    <span class="meta-item">📅 <span id="modalDate">Дата</span></span>
-                    <span class="meta-item">🌐 <span id="modalSource">Хабр Карьера</span></span>
+                    <span class="meta-item">
+                        <svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                            <circle cx="12" cy="10" r="3"></circle>
+                        </svg>
+                        <span id="modalLocation">Локация</span>
+                    </span>
+                    <span class="meta-item">
+                        <svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                        </svg>
+                        <span id="modalDate">Дата</span>
+                    </span>
+                    <span class="meta-item">
+                        <svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="2" y1="12" x2="22" y2="12"></line>
+                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                        </svg>
+                        <span id="modalSource">Источник</span>
+                    </span>
                 </div>
-                <h3>Требуемый стек технологий:</h3>
+                <h3>Навыки</h3>
                 <div class="modal-skills" id="modalSkills"></div>
             </div>
             <div class="modal-footer">
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" id="modalExternalLink">
-                    Перейти к первоисточнику ↗
+                    <span>Открыть вакансию</span>
+                    <svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
                 </a>
             </div>
         </div>
     </div>
 
-    <!-- 
-      Подключение скрипта с данными:
-      data.js генерируется Python скриптом (storage.py) в виде window.VACANCIES = [...].
-      Это исключает CORS-ошибки при открытии index.html прямо из проводника файловой системы (file:///).
-    -->
     <script src="data.js"></script>
     <script src="app.js"></script>
 </body>
