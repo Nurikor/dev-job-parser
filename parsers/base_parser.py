@@ -1,15 +1,19 @@
-"""Базовый абстрактный класс для парсеров вакансий."""
+"""Абстрактный базовый класс для всех парсеров вакансий."""
 
 import re
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import requests
 
-from models import Vacancy
+from models import CURRENCY_SYMBOLS, Vacancy, clean_text
 
 
+# Таймаут на один HTTP-запрос (в секундах), чтобы последовательный обход не зависал
+DEFAULT_TIMEOUT = 7
+
+# Словарь популярных технологий для автоматического извлечения навыков из текста
 KNOWN_TECH_KEYWORDS = [
     ("Python", r"\bpython\b"),
     ("Django", r"\bdjango\b"),
@@ -53,14 +57,22 @@ KNOWN_TECH_KEYWORDS = [
 
 
 class BaseParser(ABC):
-    """Абстрактный парсер с общей HTTP-сессией, очисткой текста и разбором зарплат."""
+    """
+    Базовый класс для всех парсеров вакансий.
+
+    Принципы ООП:
+    - АБСТРАКЦИЯ: наследуется от ABC и задаёт обязательный метод parse(),
+      поэтому создать экземпляр BaseParser напрямую нельзя.
+    - НАСЛЕДОВАНИЕ: все 7 парсеров наследуют от него HTTP-запросы,
+      разбор зарплат, очистку текста, извлечение навыков и форматирование дат.
+    """
 
     source_key: str = "base"
     source_name: str = "Base"
 
-    def __init__(self, timeout: int = 12):
+    def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         self.timeout = timeout
-        self.last_error: Optional[str] = None
+        self.last_error: str | None = None
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": (
@@ -73,25 +85,104 @@ class BaseParser(ABC):
         })
 
     @staticmethod
-    def clean_text(raw_text: Optional[str]) -> str:
-        if not raw_text:
-            return ""
-        cleaned = str(raw_text).replace("\u00a0", " ").replace("\u202f", " ")
-        return re.sub(r"\s+", " ", cleaned).strip()
+    def clean_text(raw_text: Any) -> str:
+        """Очищает текст от лишних и неразрывных пробелов."""
+        return clean_text(raw_text)
 
     @classmethod
-    def strip_html(cls, raw_html: Optional[str]) -> str:
+    def strip_html(cls, raw_html: Any) -> str:
+        """Удаляет HTML-теги из строки и выравнивает пробелы."""
         if not raw_html:
             return ""
-        without_tags = re.sub(r"<[^>]+>", " ", str(raw_html))
-        return cls.clean_text(without_tags)
+        text_without_tags = re.sub(r"<[^>]+>", " ", str(raw_html))
+        return cls.clean_text(text_without_tags)
+
+    @staticmethod
+    def to_positive_int(value: Any) -> int | None:
+        """Преобразует значение в положительное целое число (или возвращает None)."""
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = int(float(value))
+            return number if number > 0 else None
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def format_salary_text(
+        salary_from: int | None,
+        salary_to: int | None,
+        currency: str = "RUB",
+    ) -> str:
+        """Собирает текстовую строку зарплаты из числовых границ и валюты."""
+        if salary_from is None and salary_to is None:
+            return "Зарплата не указана"
+
+        symbol = CURRENCY_SYMBOLS.get(currency.upper(), currency.upper())
+        if salary_from is not None and salary_to is not None:
+            return f"от {salary_from} до {salary_to} {symbol}"
+        if salary_from is not None:
+            return f"от {salary_from} {symbol}"
+        return f"до {salary_to} {symbol}"
 
     @classmethod
-    def extract_skills_from_text(cls, *parts: Optional[str], limit: int = 8) -> List[str]:
-        combined = " ".join(cls.strip_html(p) for p in parts if p).lower()
+    def format_location(
+        cls,
+        city: Any,
+        is_remote: bool = False,
+        remote_label: str = "Удаленно",
+        default: str = "Не указано",
+    ) -> str:
+        """Формирует единую строку локации с пометкой об удалённой работе."""
+        cleaned_city = cls.clean_text(city)
+        if not cleaned_city:
+            return f"Worldwide • {remote_label}" if is_remote else default
+
+        lower_city = cleaned_city.lower()
+        already_remote = "удален" in lower_city or "удалён" in lower_city or "remote" in lower_city
+        if is_remote and not already_remote:
+            return f"{cleaned_city} • {remote_label}"
+        return cleaned_city
+
+    @classmethod
+    def merge_skills(
+        cls,
+        primary: list[str],
+        secondary: list[str] | None = None,
+        limit: int = 8,
+    ) -> list[str]:
+        """Объединяет два списка навыков без дубликатов (без учёта регистра)."""
+        combined = list(primary)
+        if secondary:
+            combined.extend(secondary)
+
+        result: list[str] = []
+        seen: set[str] = set()
+        for item in combined:
+            skill = cls.clean_text(item)
+            if not skill:
+                continue
+            key = skill.lower()
+            if key not in seen:
+                seen.add(key)
+                result.append(skill)
+                if len(result) >= limit:
+                    break
+        return result
+
+    @classmethod
+    def extract_skills_from_text(cls, *parts: Any, limit: int = 8) -> list[str]:
+        """Находит упоминания известных IT-навыков в заголовке и описании вакансии."""
+        cleaned_parts: list[str] = []
+        for part in parts:
+            if part:
+                cleaned_parts.append(cls.strip_html(part))
+
+        combined = " ".join(cleaned_parts).lower()
         if not combined:
             return []
-        found: List[str] = []
+
+        found: list[str] = []
         for label, pattern in KNOWN_TECH_KEYWORDS:
             if re.search(pattern, combined, re.IGNORECASE):
                 found.append(label)
@@ -100,14 +191,18 @@ class BaseParser(ABC):
         return found
 
     @staticmethod
-    def format_iso_date(raw_date: Optional[Any]) -> str:
+    def format_iso_date(raw_date: Any) -> str:
+        """Преобразует дату из формата ISO (YYYY-MM-DD) или Unix timestamp в ДД.ММ.ГГГГ."""
         if raw_date is None or raw_date == "":
             return ""
+
         if isinstance(raw_date, (int, float)) and not isinstance(raw_date, bool):
             try:
-                return datetime.fromtimestamp(int(raw_date), tz=timezone.utc).strftime("%d.%m.%Y")
+                dt = datetime.fromtimestamp(int(raw_date), tz=timezone.utc)
+                return dt.strftime("%d.%m.%Y")
             except (OSError, ValueError, OverflowError):
                 return ""
+
         text = str(raw_date).strip()
         match = re.match(r"^(\d{4})-(\d{2})-(\d{2})", text)
         if match:
@@ -115,112 +210,143 @@ class BaseParser(ABC):
         return text
 
     @staticmethod
-    def _expand_k_suffix(text: str) -> str:
-        return re.sub(
-            r"(\d+)\s*[kк](?![a-zа-я0-9])",
-            lambda m: str(int(m.group(1)) * 1000),
-            text,
-        )
+    def _expand_thousands(text: str) -> str:
+        """Заменяет сокращения вроде '120k' или '150к' на полные числа '120000'."""
+        def multiply_by_thousand(match: re.Match[str]) -> str:
+            return str(int(match.group(1)) * 1000)
+
+        return re.sub(r"(\d+)\s*[kк](?![a-zа-я0-9])", multiply_by_thousand, text)
+
+    @staticmethod
+    def _detect_currency(text: str, default_currency: str = "RUB") -> str:
+        """Определяет валюту по символам и ключевым словам в строке зарплаты."""
+        if re.search(r"(\$|usd|долл)", text):
+            return "USD"
+        if re.search(r"(€|eur|евро)", text):
+            return "EUR"
+        if re.search(r"(сом|kgs)", text):
+            return "KGS"
+        if re.search(r"(₸|kzt|тенг)", text):
+            return "KZT"
+        if re.search(r"(руб|₽|rur|rub)", text):
+            return "RUB"
+        return default_currency
 
     @classmethod
-    def parse_salary(cls, salary_str: Optional[str]) -> Tuple[Optional[int], Optional[int], str]:
-        """Извлекает (salary_from, salary_to, currency) из строки с зарплатой."""
+    def parse_salary(
+        cls,
+        salary_str: str | None,
+        default_currency: str = "RUB",
+    ) -> tuple[int | None, int | None, str]:
+        """Извлекает (salary_from, salary_to, currency) из текстовой строки зарплаты."""
         if not salary_str:
-            return None, None, "RUB"
+            return None, None, default_currency
 
         text = cls.clean_text(salary_str).lower()
+        currency = cls._detect_currency(text, default_currency=default_currency)
 
-        currency = "RUB"
-        if re.search(r"(\$|usd|долл)", text):
-            currency = "USD"
-        elif re.search(r"(€|eur|евро)", text):
-            currency = "EUR"
-        elif re.search(r"(сом|kgs)", text):
-            currency = "KGS"
-        elif re.search(r"(₸|kzt|тенг)", text):
-            currency = "KZT"
-        elif re.search(r"(руб|₽|rur|rub)", text):
-            currency = "RUB"
-
+        # Склеиваем разряды чисел ('150 000' -> '150000') и раскрываем 'k'/'к'
         normalized = re.sub(r"(\d)\s+(\d)", r"\1\2", text)
-        normalized = cls._expand_k_suffix(normalized)
-        cleaned_numbers = re.sub(r"[\$€₽₸]", "", normalized)
+        normalized = cls._expand_thousands(normalized)
+        cleaned = re.sub(r"[\$€₽₸]", "", normalized)
 
-        def ordered_bounds(left: int, right: int) -> Tuple[int, int]:
-            return (right, left) if left > right else (left, right)
+        # 1. Диапазон вида "от 150000 до 250000"
+        match = re.search(r"(?:от|from)\s*(\d+)\s*(?:до|to|-|—|–)\s*(\d+)", cleaned)
+        if match:
+            low, high = int(match.group(1)), int(match.group(2))
+            return (high, low, currency) if low > high else (low, high, currency)
 
-        range_match = re.search(r"(?:от|from)\s*(\d+)\s*(?:до|to|-|—|–)\s*(\d+)", cleaned_numbers)
-        if range_match:
-            s_from, s_to = ordered_bounds(int(range_match.group(1)), int(range_match.group(2)))
-            return s_from, s_to, currency
+        # 2. Диапазон через тире "120000 - 180000"
+        match = re.search(r"(\d+)\s*[-—–]\s*(\d+)", cleaned)
+        if match:
+            low, high = int(match.group(1)), int(match.group(2))
+            return (high, low, currency) if low > high else (low, high, currency)
 
-        dash_match = re.search(r"(\d+)\s*[-—–]\s*(\d+)", cleaned_numbers)
-        if dash_match:
-            s_from, s_to = ordered_bounds(int(dash_match.group(1)), int(dash_match.group(2)))
-            return s_from, s_to, currency
+        # 3. Только нижняя граница "от 100000"
+        match = re.search(r"(?:от|from)\s*(\d+)", cleaned)
+        if match:
+            return int(match.group(1)), None, currency
 
-        from_match = re.search(r"(?:от|from)\s*(\d+)", cleaned_numbers)
-        if from_match:
-            return int(from_match.group(1)), None, currency
+        # 4. Только верхняя граница "до 300000"
+        match = re.search(r"(?:до|to)\s*(\d+)", cleaned)
+        if match:
+            return None, int(match.group(1)), currency
 
-        to_match = re.search(r"(?:до|to)\s*(\d+)", cleaned_numbers)
-        if to_match:
-            return None, int(to_match.group(1)), currency
-
-        digits_match = re.search(r"(\d{3,})", cleaned_numbers)
-        if digits_match:
-            return int(digits_match.group(1)), None, currency
+        # 5. Одиночное число от 3 цифр и больше
+        match = re.search(r"(\d{3,})", cleaned)
+        if match:
+            return int(match.group(1)), None, currency
 
         return None, None, currency
+
+    @classmethod
+    def matches_query(cls, vacancy: Vacancy, query: str, extra_text: str = "") -> bool:
+        """Проверяет, подходит ли вакансия под поисковый запрос (для API без серверного фильтра)."""
+        q = cls.clean_text(query).lower()
+        if not q:
+            return True
+        if vacancy.matches_keyword(q):
+            return True
+        return q in cls.strip_html(extra_text).lower()
+
+    def _request(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> requests.Response | None:
+        """Выполняет безопасный GET-запрос с обработкой сетевых ошибок."""
+        self.last_error = None
+        try:
+            response = self.session.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=self.timeout,
+            )
+            if response.status_code == 200:
+                return response
+            self.last_error = f"{self.source_name}: сервер вернул HTTP {response.status_code}"
+        except requests.exceptions.Timeout:
+            self.last_error = f"{self.source_name}: превышено время ожидания ({self.timeout} с)"
+        except requests.exceptions.ConnectionError:
+            self.last_error = f"{self.source_name}: не удалось подключиться к сайту"
+        except requests.exceptions.RequestException as err:
+            self.last_error = f"{self.source_name}: сетевая ошибка ({err})"
+
+        print(f"[!] {self.last_error}")
+        return None
 
     def fetch_html(
         self,
         url: str,
-        params: Optional[Dict[str, Any]] = None,
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Optional[str]:
-        self.last_error = None
-        try:
-            response = self.session.get(url, params=params, headers=headers, timeout=self.timeout)
-            if response.status_code == 200:
-                return response.text
-            self.last_error = f"{self.source_name}: HTTP {response.status_code} ({url})"
-        except requests.exceptions.Timeout:
-            self.last_error = f"{self.source_name}: таймаут запроса ({self.timeout} с)"
-        except requests.exceptions.ConnectionError:
-            self.last_error = f"{self.source_name}: ошибка соединения с сервером"
-        except requests.exceptions.RequestException as err:
-            self.last_error = f"{self.source_name}: сетевая ошибка ({err})"
-
-        print(f"[!] {self.last_error}")
-        return None
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> str | None:
+        """Загружает HTML-страницу по URL."""
+        response = self._request(url, params=params, headers=headers)
+        if response is None:
+            return None
+        return response.text
 
     def fetch_json(
         self,
         url: str,
-        params: Optional[Dict[str, Any]] = None,
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Optional[Any]:
-        self.last_error = None
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        """Загружает и декодирует JSON-ответ API."""
+        response = self._request(url, params=params, headers=headers)
+        if response is None:
+            return None
         try:
-            response = self.session.get(url, params=params, headers=headers, timeout=self.timeout)
-            if response.status_code != 200:
-                self.last_error = f"{self.source_name}: HTTP {response.status_code} ({url})"
-                print(f"[!] {self.last_error}")
-                return None
             return response.json()
         except ValueError as err:
             self.last_error = f"{self.source_name}: некорректный JSON в ответе ({err})"
-        except requests.exceptions.Timeout:
-            self.last_error = f"{self.source_name}: таймаут запроса ({self.timeout} с)"
-        except requests.exceptions.ConnectionError:
-            self.last_error = f"{self.source_name}: ошибка соединения с сервером"
-        except requests.exceptions.RequestException as err:
-            self.last_error = f"{self.source_name}: сетевая ошибка ({err})"
-
-        print(f"[!] {self.last_error}")
-        return None
+            print(f"[!] {self.last_error}")
+            return None
 
     @abstractmethod
-    def parse(self, query: str = "", pages: int = 1) -> List[Vacancy]:
+    def parse(self, query: str = "", pages: int = 1) -> list[Vacancy]:
+        """Абстрактный метод сбора вакансий. Реализуется в каждом дочернем парсере."""
         pass

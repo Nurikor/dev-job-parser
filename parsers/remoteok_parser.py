@@ -1,9 +1,9 @@
 """Парсер удалённых IT-вакансий через публичный API RemoteOK."""
 
-from typing import Any, List, Optional
+from typing import Any
 
 from models import Vacancy
-from parsers.base_parser import BaseParser
+from parsers.base_parser import BaseParser, DEFAULT_TIMEOUT
 
 
 class RemoteOKParser(BaseParser):
@@ -13,39 +13,28 @@ class RemoteOKParser(BaseParser):
     source_name = "RemoteOK"
     BASE_URL = "https://remoteok.com/api"
 
-    def __init__(self, timeout: int = 12):
+    def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         super().__init__(timeout=timeout)
         self.session.headers.update({
-            "User-Agent": "ParserITJobs/1.0 (https://github.com/parser-it-job)",
+            "User-Agent": "DevJobParser/1.0 (https://github.com/dev-job-parser)",
             "Accept": "application/json",
         })
-
-    @staticmethod
-    def _positive_int(value: Any) -> Optional[int]:
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            num = int(float(value))
-            return num if num > 0 else None
-        except (ValueError, TypeError):
-            return None
 
     def parse_api_response(
         self,
         data: Any,
         query: str = "",
         limit: int = 20,
-    ) -> List[Vacancy]:
+    ) -> list[Vacancy]:
+        """Преобразует JSON-список RemoteOK в список объектов Vacancy."""
         if not isinstance(data, list):
             return []
 
-        q = self.clean_text(query).lower()
-        vacancies: List[Vacancy] = []
-
+        vacancies: list[Vacancy] = []
         for idx, item in enumerate(data, start=1):
             if not isinstance(item, dict):
                 continue
-            # Первый элемент ответа RemoteOK содержит служебное уведомление без вакансии
+            # Первый элемент ответа RemoteOK — служебное предупреждение без вакансии
             if "legal" in item and not item.get("position"):
                 continue
 
@@ -54,30 +43,22 @@ class RemoteOKParser(BaseParser):
                 if not title:
                     continue
 
-                raw_id = item.get("id") or item.get("slug") or str(idx)
+                raw_id = item.get("id") or item.get("slug") or idx
                 vac_id = f"rok_{raw_id}"
                 company = self.clean_text(item.get("company")) or "Компания не указана"
 
-                salary_min = self._positive_int(item.get("salary_min"))
-                salary_max = self._positive_int(item.get("salary_max"))
-                salary_text = (
-                    f"${salary_min} - ${salary_max}"
-                    if salary_min and salary_max
-                    else (f"от ${salary_min}" if salary_min else "Зарплата не указана")
-                )
+                salary_min = self.to_positive_int(item.get("salary_min"))
+                salary_max = self.to_positive_int(item.get("salary_max"))
+                salary_text = self.format_salary_text(salary_min, salary_max, "USD")
 
                 raw_tags = item.get("tags") if isinstance(item.get("tags"), list) else []
-                skills = [self.clean_text(t) for t in raw_tags if self.clean_text(t)][:8]
+                skills = self.merge_skills(raw_tags, limit=8)
 
-                raw_location = self.clean_text(item.get("location"))
-                if raw_location:
-                    location = (
-                        raw_location
-                        if "remote" in raw_location.lower()
-                        else f"{raw_location} • Remote"
-                    )
-                else:
-                    location = "Worldwide • Remote"
+                location = self.format_location(
+                    item.get("location"),
+                    is_remote=True,
+                    remote_label="Remote",
+                )
 
                 raw_url = str(item.get("url") or "").strip()
                 if not raw_url and item.get("slug"):
@@ -100,20 +81,19 @@ class RemoteOKParser(BaseParser):
                     date=date_str,
                 )
 
-                description = self.strip_html(item.get("description")).lower()
-                if q and not (vac.matches_keyword(q) or q in description):
+                if not self.matches_query(vac, query, extra_text=str(item.get("description") or "")):
                     continue
 
                 vacancies.append(vac)
                 if len(vacancies) >= limit:
                     break
             except Exception as err:
-                print(f"[!] {self.source_name}: ошибка обработки записи #{idx}: {err}")
-                continue
+                print(f"[!] {self.source_name}: пропущена запись #{idx} ({err})")
 
         return vacancies
 
-    def parse(self, query: str = "", pages: int = 1) -> List[Vacancy]:
+    def parse(self, query: str = "", pages: int = 1) -> list[Vacancy]:
+        """Загружает вакансии из API RemoteOK и отбирает подходящие по запросу."""
         self.last_error = None
         limit = max(1, min(int(pages), 10)) * 20
         data = self.fetch_json(self.BASE_URL)

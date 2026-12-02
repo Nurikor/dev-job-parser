@@ -1,96 +1,73 @@
 """Парсер IT-вакансий Кыргызстана с площадки DevKG (dev.kg / devkg.com)."""
 
-from typing import Any, List, Optional
+from typing import Any
 
-from models import CURRENCY_SYMBOLS, Vacancy
-from parsers.base_parser import BaseParser
+from models import Vacancy
+from parsers.base_parser import BaseParser, DEFAULT_TIMEOUT
 
 
 class DevKGParser(BaseParser):
-    """Загружает активные вакансии через API https://devkg.com/api/jobs."""
+    """Загружает активные вакансии через публичный API https://devkg.com/api/jobs."""
 
     source_key = "devkg"
     source_name = "DevKG"
     BASE_URL = "https://devkg.com/api/jobs"
     SITE_DOMAIN = "https://devkg.com"
 
-    def __init__(self, timeout: int = 12):
+    def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         super().__init__(timeout=timeout)
         self.session.headers.update({"Accept": "application/json"})
 
-    @staticmethod
-    def _positive_int(value: Any) -> Optional[int]:
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            num = int(float(value))
-            return num if num > 0 else None
-        except (ValueError, TypeError):
-            return None
-
-    @staticmethod
-    def _format_salary_text(
-        salary_from: Optional[int],
-        salary_to: Optional[int],
-        currency: str,
-    ) -> str:
-        if salary_from is None and salary_to is None:
-            return "Зарплата не указана"
-        symbol = CURRENCY_SYMBOLS.get(currency, currency)
-        if salary_from is not None and salary_to is not None:
-            return f"от {salary_from} до {salary_to} {symbol}"
-        if salary_from is not None:
-            return f"от {salary_from} {symbol}"
-        return f"до {salary_to} {symbol}"
-
-    def parse_api_response(self, data: Any, query: str = "") -> List[Vacancy]:
+    def parse_api_response(self, data: Any, query: str = "") -> list[Vacancy]:
+        """Преобразует JSON-ответ DevKG в список объектов Vacancy."""
         if not isinstance(data, dict):
             return []
+
         result = data.get("result")
         if not isinstance(result, dict):
             return []
+
         items = result.get("items")
         if not isinstance(items, list):
             return []
 
-        q = self.clean_text(query).lower()
-        vacancies: List[Vacancy] = []
-
+        vacancies: list[Vacancy] = []
         for idx, item in enumerate(items, start=1):
             if not isinstance(item, dict) or item.get("archived"):
                 continue
+
             try:
                 title = self.clean_text(item.get("position"))
                 if not title:
                     continue
 
-                raw_id = item.get("id") or item.get("slug") or str(idx)
+                raw_id = item.get("id") or item.get("slug") or idx
                 vac_id = f"devkg_{raw_id}"
 
                 company_obj = item.get("company") if isinstance(item.get("company"), dict) else {}
                 company = self.clean_text(company_obj.get("name")) or "Компания не указана"
 
-                s_from = self._positive_int(item.get("priceFrom"))
-                s_to = self._positive_int(item.get("priceTo"))
+                s_from = self.to_positive_int(item.get("priceFrom"))
+                s_to = self.to_positive_int(item.get("priceTo"))
                 currency = (self.clean_text(item.get("currency")) or "KGS").upper()
 
                 if s_from is None and s_to is None and item.get("salary"):
-                    s_from, s_to, currency = self.parse_salary(str(item.get("salary")))
-                    salary_text = self.clean_text(str(item.get("salary"))) or "Зарплата не указана"
+                    raw_salary = str(item.get("salary"))
+                    s_from, s_to, currency = self.parse_salary(raw_salary, default_currency="KGS")
+                    salary_text = self.clean_text(raw_salary) or "Зарплата не указана"
                 else:
-                    salary_text = self._format_salary_text(s_from, s_to, currency)
+                    salary_text = self.format_salary_text(s_from, s_to, currency)
 
                 city = self.clean_text(item.get("city")) or "Бишкек"
                 work_type = str(item.get("type") or "").upper()
                 if work_type == "REMOTE":
-                    location = f"{city} • Удаленно" if "удален" not in city.lower() else city
+                    location = self.format_location(city, is_remote=True, remote_label="Удаленно")
                 elif work_type == "HYBRID":
                     location = f"{city} • Гибрид"
                 else:
                     location = city
 
                 raw_tags = item.get("tags") if isinstance(item.get("tags"), list) else []
-                short_tags = [self.clean_text(t) for t in raw_tags if self.clean_text(t)]
                 reqs = item.get("requirements") if isinstance(item.get("requirements"), list) else []
                 req_text = " ".join(str(r) for r in reqs if r)
                 extracted = self.extract_skills_from_text(
@@ -99,14 +76,15 @@ class DevKGParser(BaseParser):
                     item.get("description"),
                     req_text,
                 )
-                skills = list(dict.fromkeys(short_tags + extracted))[:8]
+                skills = self.merge_skills(raw_tags, extracted, limit=8)
 
                 path = str(item.get("path") or "").strip()
-                link = (
-                    path
-                    if path.startswith("http")
-                    else (f"{self.SITE_DOMAIN}{path}" if path else "")
-                )
+                if path.startswith("http"):
+                    link = path
+                elif path:
+                    link = f"{self.SITE_DOMAIN}{path}"
+                else:
+                    link = ""
 
                 date_str = self.format_iso_date(item.get("publishedAt") or item.get("firstPublishedAt"))
 
@@ -125,30 +103,28 @@ class DevKGParser(BaseParser):
                     date=date_str,
                 )
 
-                searchable = " ".join([
-                    title,
-                    company,
-                    self.clean_text(item.get("specialization")),
-                    self.clean_text(item.get("description")),
+                extra_text = " ".join([
+                    str(item.get("specialization") or ""),
+                    str(item.get("description") or ""),
                     req_text,
-                ]).lower()
-                if q and not (vac.matches_keyword(q) or q in searchable):
+                ])
+                if not self.matches_query(vac, query, extra_text=extra_text):
                     continue
 
                 vacancies.append(vac)
             except Exception as err:
-                print(f"[!] {self.source_name}: ошибка обработки записи #{idx}: {err}")
-                continue
+                print(f"[!] {self.source_name}: пропущена запись #{idx} ({err})")
 
         return vacancies
 
-    def parse(self, query: str = "", pages: int = 1) -> List[Vacancy]:
+    def parse(self, query: str = "", pages: int = 1) -> list[Vacancy]:
+        """Загружает вакансии со страниц API DevKG и фильтрует по запросу."""
         self.last_error = None
-        pages = max(1, min(int(pages), 10))
-        # DevKG API не фильтрует на сервере: при поиске просматриваем до 5 страниц каталога
-        scan_limit = max(pages, 5) if self.clean_text(query) else pages
+        pages_count = max(1, min(int(pages), 10))
+        # У DevKG нет поиска на стороне API, поэтому при запросе проверяем до 3 страниц
+        scan_limit = max(pages_count, 3) if self.clean_text(query) else pages_count
 
-        all_vacancies: List[Vacancy] = []
+        all_vacancies: list[Vacancy] = []
         for page in range(1, scan_limit + 1):
             data = self.fetch_json(self.BASE_URL, params={"page": page})
             if not data:

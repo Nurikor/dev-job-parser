@@ -1,15 +1,14 @@
-"""Работа с хранилищем вакансий и списком профессий (JSON, CSV, data.js)."""
+"""Хранилище вакансий и списка профессий (JSON и CSV)."""
 
 import csv
 import json
-import os
-from datetime import datetime
-from typing import List, Optional, Tuple
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from models import Vacancy, _clean_spaces
+from models import Vacancy, clean_text
 
 
+# Список профессий по умолчанию (создаётся автоматически, если файл пуст или отсутствует)
 DEFAULT_PROFESSIONS = [
     "Python",
     "Backend",
@@ -19,29 +18,50 @@ DEFAULT_PROFESSIONS = [
     "QA",
 ]
 
+# Заголовки столбцов для экспорта и повторной загрузки CSV
+CSV_HEADERS = [
+    "ID",
+    "Название вакансии",
+    "Компания",
+    "Зарплата от",
+    "Зарплата до",
+    "Валюта",
+    "Средняя зарплата",
+    "Отображение зарплаты",
+    "Стек навыков",
+    "Город / Формат",
+    "Источник",
+    "Ссылка",
+    "Дата публикации",
+]
 
-class DataManager:
-    """Управляет чтением, дедупликацией и экспортом вакансий и профессий."""
+
+class VacancyStorage:
+    """
+    Класс отвечает за сохранение, повторную загрузку и экспорт данных.
+
+    Принцип ООП — ИНКАПСУЛЯЦИЯ:
+    работа с файловой системой (JSON, CSV, professions.json) и дедупликация
+    скрыты внутри одного класса с понятным интерфейсом.
+    """
 
     def __init__(
         self,
-        json_path: str = "data/vacancies.json",
-        csv_path: str = "data/exported_vacancies.csv",
-        js_path: str = "web/data.js",
-        professions_path: str = "data/professions.json",
+        json_path: str | Path = "data/vacancies.json",
+        csv_path: str | Path = "data/exported_vacancies.csv",
+        professions_path: str | Path = "data/professions.json",
     ):
-        self.json_path = json_path
-        self.csv_path = csv_path
-        self.js_path = js_path
-        self.professions_path = professions_path
+        self.json_path = Path(json_path)
+        self.csv_path = Path(csv_path)
+        self.professions_path = Path(professions_path)
 
-        for path in (self.json_path, self.csv_path, self.js_path, self.professions_path):
-            directory = os.path.dirname(path)
-            if directory:
-                os.makedirs(directory, exist_ok=True)
+        # Создаём папки для файлов данных, если их ещё нет
+        for path in (self.json_path, self.csv_path, self.professions_path):
+            path.parent.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
     def normalize_url(url: str) -> str:
+        """Приводит ссылку к единому виду для точного поиска дубликатов."""
         raw = (url or "").strip()
         if not raw:
             return ""
@@ -53,6 +73,7 @@ class DataManager:
 
     @classmethod
     def vacancy_key(cls, vacancy: Vacancy) -> str:
+        """Формирует уникальный ключ вакансии (в приоритете — нормализованный URL)."""
         norm_url = cls.normalize_url(vacancy.link)
         if norm_url:
             return f"url:{norm_url}"
@@ -63,14 +84,16 @@ class DataManager:
     @classmethod
     def merge_vacancies(
         cls,
-        existing: List[Vacancy],
-        incoming: List[Vacancy],
-    ) -> Tuple[List[Vacancy], int]:
-        """Добавляет новые вакансии без дубликатов по URL. Возвращает (итог, число добавленных)."""
+        existing: list[Vacancy],
+        incoming: list[Vacancy],
+    ) -> tuple[list[Vacancy], int]:
+        """Объединяет старые и новые вакансии без дубликатов. Возвращает (итог, добавлено)."""
         merged = list(existing)
-        seen_keys = {cls.vacancy_key(v) for v in merged}
-        added_count = 0
+        seen_keys: set[str] = set()
+        for vac in merged:
+            seen_keys.add(cls.vacancy_key(vac))
 
+        added_count = 0
         for vac in incoming:
             key = cls.vacancy_key(vac)
             if key not in seen_keys:
@@ -80,131 +103,139 @@ class DataManager:
 
         return merged, added_count
 
-    def save_json(self, vacancies: List[Vacancy], filepath: Optional[str] = None) -> bool:
-        target_path = filepath or self.json_path
+    def save_json(self, vacancies: list[Vacancy], filepath: str | Path | None = None) -> bool:
+        """Сохраняет список вакансий в JSON-файл в кодировке UTF-8."""
+        target = Path(filepath) if filepath else self.json_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+
         try:
-            data = [v.to_dict() for v in vacancies]
-            with open(target_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            payload = []
+            for vac in vacancies:
+                payload.append(vac.to_dict())
+
+            with target.open("w", encoding="utf-8") as file:
+                json.dump(payload, file, ensure_ascii=False, indent=2)
             return True
-        except (IOError, OSError) as err:
-            print(f"[!] Ошибка записи JSON ({target_path}): {err}")
+        except OSError as err:
+            print(f"[!] Ошибка записи JSON ({target}): {err}")
             return False
 
-    def load_json(self, filepath: Optional[str] = None) -> List[Vacancy]:
-        target_path = filepath or self.json_path
-        if not os.path.exists(target_path):
+    def load_json(self, filepath: str | Path | None = None) -> list[Vacancy]:
+        """Загружает вакансии из JSON-файла. При ошибке возвращает пустой список."""
+        target = Path(filepath) if filepath else self.json_path
+        if not target.exists():
             return []
 
         try:
-            with open(target_path, "r", encoding="utf-8") as f:
-                raw_data = json.load(f)
-
-            if not isinstance(raw_data, list):
-                print(f"[!] Некорректный формат {target_path}: ожидался список JSON.")
-                return []
-
-            vacancies: List[Vacancy] = []
-            for item in raw_data:
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    vacancies.append(Vacancy.from_dict(item))
-                except ValueError as err:
-                    print(f"[!] Пропущена некорректная запись в {target_path}: {err}")
-            return vacancies
+            with target.open("r", encoding="utf-8") as file:
+                raw_data = json.load(file)
         except json.JSONDecodeError as err:
-            print(f"[!] Повреждённый JSON ({target_path}): {err}")
+            print(f"[!] Повреждённый JSON-файл ({target}): {err}")
             return []
-        except (IOError, OSError) as err:
-            print(f"[!] Ошибка чтения ({target_path}): {err}")
+        except OSError as err:
+            print(f"[!] Ошибка чтения JSON ({target}): {err}")
             return []
 
-    def export_csv(self, vacancies: List[Vacancy], filepath: Optional[str] = None) -> bool:
-        target_path = filepath or self.csv_path
-        if not vacancies:
-            return False
+        if not isinstance(raw_data, list):
+            print(f"[!] Некорректная структура {target}: ожидался JSON-список.")
+            return []
 
-        headers = [
-            "ID",
-            "Название вакансии",
-            "Компания",
-            "Зарплата от",
-            "Зарплата до",
-            "Валюта",
-            "Средняя зарплата",
-            "Отображение зарплаты",
-            "Стек навыков",
-            "Город / Формат",
-            "Источник",
-            "Ссылка",
-            "Дата публикации",
-        ]
+        vacancies: list[Vacancy] = []
+        for item in raw_data:
+            if not isinstance(item, dict):
+                continue
+            try:
+                vacancies.append(Vacancy.from_dict(item))
+            except ValueError as err:
+                print(f"[!] Пропущена некорректная запись в {target}: {err}")
+
+        return vacancies
+
+    def export_csv(self, vacancies: list[Vacancy], filepath: str | Path | None = None) -> bool:
+        """Экспортирует вакансии в CSV (разделитель ';', UTF-8 с BOM для Excel)."""
+        target = Path(filepath) if filepath else self.csv_path
+        target.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            # utf-8-sig добавляет BOM для корректного открытия кириллицы в Excel
-            with open(target_path, "w", encoding="utf-8-sig", newline="") as f:
-                writer = csv.writer(f, delimiter=";", quoting=csv.QUOTE_MINIMAL)
-                writer.writerow(headers)
-                for v in vacancies:
+            # Кодировка utf-8-sig добавляет BOM, чтобы Excel корректно читал кириллицу
+            with target.open("w", encoding="utf-8-sig", newline="") as file:
+                writer = csv.writer(file, delimiter=";", quoting=csv.QUOTE_MINIMAL)
+                writer.writerow(CSV_HEADERS)
+                for vac in vacancies:
+                    avg_text = int(vac.average_salary) if vac.average_salary is not None else ""
                     writer.writerow([
-                        v.id,
-                        v.title,
-                        v.company,
-                        v.salary_from if v.salary_from is not None else "",
-                        v.salary_to if v.salary_to is not None else "",
-                        v.currency,
-                        int(v.average_salary) if v.average_salary is not None else "",
-                        v.formatted_salary,
-                        ", ".join(v.skills),
-                        v.location,
-                        v.source,
-                        v.link,
-                        v.date,
+                        vac.id,
+                        vac.title,
+                        vac.company,
+                        vac.salary_from if vac.salary_from is not None else "",
+                        vac.salary_to if vac.salary_to is not None else "",
+                        vac.currency,
+                        avg_text,
+                        vac.formatted_salary,
+                        ", ".join(vac.skills),
+                        vac.location,
+                        vac.source,
+                        vac.link,
+                        vac.date,
                     ])
             return True
-        except (IOError, OSError) as err:
-            print(f"[!] Ошибка записи CSV ({target_path}): {err}")
+        except OSError as err:
+            print(f"[!] Ошибка записи CSV ({target}): {err}")
             return False
 
-    def export_to_web_js(
-        self,
-        vacancies: List[Vacancy],
-        filepath: Optional[str] = None,
-        professions: Optional[List[str]] = None,
-    ) -> bool:
-        target_path = filepath or self.js_path
-        prof_list = professions if professions is not None else self.load_professions()
+    def load_csv(self, filepath: str | Path | None = None) -> list[Vacancy]:
+        """Повторно загружает вакансии из CSV-файла, созданного методом export_csv()."""
+        target = Path(filepath) if filepath else self.csv_path
+        if not target.exists():
+            print(f"[!] CSV-файл не найден: {target}")
+            return []
+
+        vacancies: list[Vacancy] = []
         try:
-            serialized = [v.to_dict() for v in vacancies]
-            now_str = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
-            content = (
-                f"window.LAST_UPDATED = {json.dumps(now_str, ensure_ascii=False)};\n"
-                f"window.PROFESSIONS = {json.dumps(prof_list, ensure_ascii=False, indent=2)};\n"
-                f"window.VACANCIES = {json.dumps(serialized, ensure_ascii=False, indent=2)};\n"
-            )
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write(content)
-            return True
-        except (IOError, OSError) as err:
-            print(f"[!] Ошибка записи JS ({target_path}): {err}")
-            return False
+            with target.open("r", encoding="utf-8-sig", newline="") as file:
+                reader = csv.DictReader(file, delimiter=";")
+                for row_num, row in enumerate(reader, start=2):
+                    if not row:
+                        continue
+                    try:
+                        vac = Vacancy(
+                            id_=row.get("ID", ""),
+                            title=row.get("Название вакансии", ""),
+                            company=row.get("Компания", ""),
+                            salary_from=row.get("Зарплата от") or None,
+                            salary_to=row.get("Зарплата до") or None,
+                            currency=row.get("Валюта") or "RUB",
+                            salary_text=row.get("Отображение зарплаты") or "Зарплата не указана",
+                            skills=row.get("Стек навыков", ""),
+                            location=row.get("Город / Формат") or "Не указано",
+                            source=row.get("Источник") or "CSV",
+                            link=row.get("Ссылка", ""),
+                            date=row.get("Дата публикации", ""),
+                        )
+                        vacancies.append(vac)
+                    except ValueError as err:
+                        print(f"[!] Пропущена некорректная строка #{row_num} в {target}: {err}")
+        except OSError as err:
+            print(f"[!] Ошибка чтения CSV ({target}): {err}")
+            return []
 
-    def save_all(self, vacancies: List[Vacancy]) -> bool:
-        """Сохраняет вакансии в JSON, CSV (если список не пуст) и web/data.js."""
+        return vacancies
+
+    def save_all(self, vacancies: list[Vacancy]) -> bool:
+        """Сохраняет актуальный список вакансий в JSON и CSV."""
         ok_json = self.save_json(vacancies)
-        ok_csv = self.export_csv(vacancies) if vacancies else True
-        ok_js = self.export_to_web_js(vacancies)
-        return ok_json and ok_csv and ok_js
+        ok_csv = self.export_csv(vacancies)
+        return ok_json and ok_csv
 
     @staticmethod
-    def _clean_professions(items: List[str]) -> List[str]:
-        cleaned: List[str] = []
-        seen = set()
+    def _clean_professions(items: list[str]) -> list[str]:
+        """Удаляет пустые строки и дубликаты из списка профессий."""
+        cleaned: list[str] = []
+        seen: set[str] = set()
         for item in items:
             if not isinstance(item, str):
                 continue
-            name = _clean_spaces(item)
+            name = clean_text(item)
             if not name:
                 continue
             key = name.lower()
@@ -213,83 +244,121 @@ class DataManager:
                 cleaned.append(name)
         return cleaned
 
-    def load_professions(self, filepath: Optional[str] = None) -> List[str]:
-        target_path = filepath or self.professions_path
-        if not os.path.exists(target_path):
+    def load_professions(self, filepath: str | Path | None = None) -> list[str]:
+        """Загружает список профессий. Если файл отсутствует, пуст или повреждён — возвращает стандартный."""
+        target = Path(filepath) if filepath else self.professions_path
+        if not target.exists():
             defaults = list(DEFAULT_PROFESSIONS)
-            self.save_professions(defaults, filepath=target_path)
+            self.save_professions(defaults, filepath=target)
             return defaults
 
         try:
-            with open(target_path, "r", encoding="utf-8") as f:
-                raw_data = json.load(f)
-            if not isinstance(raw_data, list):
-                print(f"[!] Некорректный формат {target_path}: ожидался список.")
-                return list(DEFAULT_PROFESSIONS)
-            return self._clean_professions(raw_data)
-        except (json.JSONDecodeError, IOError, OSError) as err:
-            print(f"[!] Ошибка чтения профессий ({target_path}): {err}")
+            with target.open("r", encoding="utf-8") as file:
+                raw_data = json.load(file)
+        except (json.JSONDecodeError, OSError) as err:
+            print(f"[!] Ошибка чтения списка профессий ({target}): {err}")
             return list(DEFAULT_PROFESSIONS)
 
-    def save_professions(self, professions: List[str], filepath: Optional[str] = None) -> List[str]:
-        target_path = filepath or self.professions_path
-        cleaned = self._clean_professions(professions)
-        try:
-            with open(target_path, "w", encoding="utf-8") as f:
-                json.dump(cleaned, f, ensure_ascii=False, indent=2)
-        except (IOError, OSError) as err:
-            print(f"[!] Ошибка сохранения профессий ({target_path}): {err}")
+        if not isinstance(raw_data, list):
+            print(f"[!] Некорректный формат {target}: ожидался список.")
+            return list(DEFAULT_PROFESSIONS)
+
+        cleaned = self._clean_professions(raw_data)
+        if not cleaned:
+            defaults = list(DEFAULT_PROFESSIONS)
+            self.save_professions(defaults, filepath=target)
+            return defaults
+
         return cleaned
 
-    def add_profession(self, name: str, filepath: Optional[str] = None) -> Tuple[List[str], bool]:
-        cleaned_name = _clean_spaces(name)
+    def save_professions(
+        self,
+        professions: list[str],
+        filepath: str | Path | None = None,
+    ) -> list[str]:
+        """Сохраняет очищенный список профессий в JSON."""
+        target = Path(filepath) if filepath else self.professions_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cleaned = self._clean_professions(professions)
+
+        try:
+            with target.open("w", encoding="utf-8") as file:
+                json.dump(cleaned, file, ensure_ascii=False, indent=2)
+        except OSError as err:
+            print(f"[!] Ошибка сохранения списка профессий ({target}): {err}")
+
+        return cleaned
+
+    def add_profession(
+        self,
+        name: str,
+        filepath: str | Path | None = None,
+    ) -> tuple[list[str], bool]:
+        """Добавляет новую профессию в список, если её ещё нет."""
+        cleaned_name = clean_text(name)
         if not cleaned_name:
-            raise ValueError("Название профессии не может быть пустым")
+            raise ValueError("Название профессии не может быть пустым.")
 
         professions = self.load_professions(filepath=filepath)
-        if any(p.lower() == cleaned_name.lower() for p in professions):
-            return professions, False
+        for existing in professions:
+            if existing.lower() == cleaned_name.lower():
+                return professions, False
 
         professions.append(cleaned_name)
         saved = self.save_professions(professions, filepath=filepath)
-        return saved, True
-
-    def remove_profession(self, name: str, filepath: Optional[str] = None) -> Tuple[List[str], bool]:
-        target = _clean_spaces(name).lower()
-        if not target:
-            return self.load_professions(filepath=filepath), False
-
-        professions = self.load_professions(filepath=filepath)
-        filtered = [p for p in professions if p.lower() != target]
-        if len(filtered) == len(professions):
-            return professions, False
-
-        saved = self.save_professions(filtered, filepath=filepath)
         return saved, True
 
     def update_profession(
         self,
         old_name: str,
         new_name: str,
-        filepath: Optional[str] = None,
-    ) -> Tuple[List[str], bool]:
-        old_key = _clean_spaces(old_name).lower()
-        cleaned_new = _clean_spaces(new_name)
+        filepath: str | Path | None = None,
+    ) -> tuple[list[str], bool]:
+        """Переименовывает существующую профессию в списке."""
+        old_key = clean_text(old_name).lower()
+        cleaned_new = clean_text(new_name)
         if not cleaned_new:
-            raise ValueError("Новое название профессии не может быть пустым")
+            raise ValueError("Новое название профессии не может быть пустым.")
 
         professions = self.load_professions(filepath=filepath)
         updated = False
-        result: List[str] = []
-        for p in professions:
-            if p.lower() == old_key and not updated:
+        result: list[str] = []
+
+        for item in professions:
+            if item.lower() == old_key and not updated:
                 result.append(cleaned_new)
                 updated = True
             else:
-                result.append(p)
+                result.append(item)
 
         if not updated:
             return professions, False
 
         saved = self.save_professions(result, filepath=filepath)
+        return saved, True
+
+    def remove_profession(
+        self,
+        name: str,
+        filepath: str | Path | None = None,
+    ) -> tuple[list[str], bool]:
+        """Удаляет профессию из списка по названию."""
+        target_key = clean_text(name).lower()
+        if not target_key:
+            return self.load_professions(filepath=filepath), False
+
+        professions = self.load_professions(filepath=filepath)
+        remaining: list[str] = []
+        removed = False
+
+        for item in professions:
+            if item.lower() == target_key:
+                removed = True
+            else:
+                remaining.append(item)
+
+        if not removed:
+            return professions, False
+
+        saved = self.save_professions(remaining, filepath=filepath)
         return saved, True
