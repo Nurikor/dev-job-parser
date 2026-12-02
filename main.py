@@ -1,24 +1,24 @@
-"""Точка входа: разбор аргументов запуска и инициализация приложения."""
+"""Точка входа dev-job-parser: запуск CLI, пакетного парсинга или веб-сервера."""
 
 import argparse
 import sys
-from typing import List, Optional
 
 from cli import ConsoleApp
 from parsers import PARSER_CLASSES, run_parsers
 from server import run_server
-from storage import DataManager
+from storage import VacancyStorage
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    """Настраивает аргументы командной строки."""
     parser = argparse.ArgumentParser(
         prog="main.py",
-        description="Парсер IT-вакансий (CLI, пакетный запуск и локальный веб-сервер)",
+        description="dev-job-parser — парсер IT-вакансий (CLI и веб-интерфейс)",
     )
     parser.add_argument(
         "--parse",
         action="store_true",
-        help="Выполнить парсинг и сохранить результаты без запуска интерактивного меню",
+        help="Выполнить парсинг и сохранить данные в JSON/CSV без открытия меню",
     )
     parser.add_argument(
         "--source",
@@ -29,18 +29,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--query",
         default="",
-        help="Поисковый запрос или профессия (например: Python)",
+        help="Поисковый запрос или специальность (например: Python)",
     )
     parser.add_argument(
         "--pages",
         type=int,
         default=1,
-        help="Количество страниц для онлайн-источников (1-10)",
+        help="Количество страниц для онлайн-источников (от 1 до 10)",
     )
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Использовать локальный HTML-снимок (эквивалентно --source local)",
+        help="Парсить локальный HTML-файл (эквивалент --source local)",
     )
     parser.add_argument(
         "--html-file",
@@ -55,49 +55,58 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Адрес хоста для --serve (по умолчанию 127.0.0.1)",
+        help="Хост веб-сервера (по умолчанию 127.0.0.1)",
     )
     parser.add_argument(
         "--port",
         type=int,
         default=8000,
-        help="Порт для --serve (по умолчанию 8000)",
+        help="Порт веб-сервера (от 1 до 65535, по умолчанию 8000)",
     )
     parser.add_argument(
         "--open",
         action="store_true",
-        help="Открыть браузер при запуске --serve",
+        help="Автоматически открыть веб-интерфейс в браузере",
     )
     return parser
 
 
 def run_cli_parse(
-    storage: DataManager,
+    storage: VacancyStorage,
     source: str,
     query: str,
     pages: int,
-    html_file: Optional[str] = None,
+    html_file: str | None = None,
 ) -> int:
+    """Выполняет пакетный парсинг, удаляет дубликаты и сохраняет JSON/CSV."""
+    if pages < 1 or pages > 10:
+        print("[!] Ошибка: параметр --pages должен быть от 1 до 10.")
+        return 1
+
     fetched, errors = run_parsers(source=source, query=query, pages=pages, html_file=html_file)
-    for err in errors:
-        print(f"[!] {err}")
+    if errors:
+        print(f"[!] Предупреждений/ошибок при сборе: {len(errors)}")
 
     existing = storage.load_json()
     merged, added = storage.merge_vacancies(existing, fetched)
     storage.save_all(merged)
 
     print(
-        f"[+] Источник: {source} | Запрос: '{query or 'все'}' | "
-        f"Получено: {len(fetched)} | Добавлено новых: {added} | Всего: {len(merged)}"
+        f"[+] Итог | Площадка: {source} | Запрос: '{query or 'все'}' | "
+        f"Собрано: {len(fetched)} | Новых: {added} | Всего в базе: {len(merged)}"
     )
     return 0
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """Определяет режим запуска и запускает нужный модуль."""
     args = build_arg_parser().parse_args(argv)
-    storage = DataManager()
+    storage = VacancyStorage()
 
     if args.serve:
+        if args.port < 1 or args.port > 65535:
+            print("[!] Ошибка: порт должен быть в диапазоне от 1 до 65535.")
+            return 1
         run_server(
             host=args.host,
             port=args.port,
@@ -125,8 +134,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except KeyboardInterrupt:
-        print("\nОстановлено пользователем.")
+        print("\nРабота программы прервана пользователем.")
         sys.exit(0)
     except Exception as fatal_error:
-        print(f"[!] Ошибка запуска: {fatal_error}")
+        print(f"[!] Критическая ошибка запуска: {fatal_error}")
         sys.exit(1)

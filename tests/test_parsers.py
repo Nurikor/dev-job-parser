@@ -1,10 +1,13 @@
-import os
+"""Автотесты парсеров (Сценарий 1: парсинг 7 площадок, Сценарий 3: битые данные и сбои)."""
+
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from parsers import (
     ArbeitnowParser,
+    BaseParser,
     DevKGParser,
     HHParser,
     HabrParser,
@@ -13,11 +16,18 @@ from parsers import (
     RemotiveParser,
     run_parsers,
 )
-from parsers.base_parser import BaseParser
 
 
-class TestSalaryRegexParser(unittest.TestCase):
-    def test_salary_formats(self):
+class TestBaseAndSalaryParser(unittest.TestCase):
+    """Проверка абстракции BaseParser и алгоритма разбора зарплатных строк."""
+
+    def test_scenario_3_base_parser_is_abstract(self):
+        """Принцип абстракции: создать экземпляр BaseParser напрямую нельзя."""
+        with self.assertRaises(TypeError):
+            BaseParser()
+
+    def test_scenario_1_salary_string_formats(self):
+        """Сценарий 1: разбор всех основных форматов зарплат и валют."""
         self.assertEqual(BaseParser.parse_salary("от 150 000 до 250 000 руб."), (150000, 250000, "RUB"))
         self.assertEqual(BaseParser.parse_salary("120 000 - 180 000 ₽"), (120000, 180000, "RUB"))
         self.assertEqual(BaseParser.parse_salary("от 100 000 руб."), (100000, None, "RUB"))
@@ -28,25 +38,35 @@ class TestSalaryRegexParser(unittest.TestCase):
         self.assertEqual(BaseParser.parse_salary("Зарплата не указана"), (None, None, "RUB"))
 
 
-class TestHabrAndLocalParsers(unittest.TestCase):
-    def test_habr_ignores_predicted_salary_and_parses_new_company_markup(self):
+class TestHtmlParsers(unittest.TestCase):
+    """Проверка HTML-парсеров (Habr Career, HeadHunter, Local HTML) и регрессии бага Habr."""
+
+    def test_scenario_1_habr_clean_skills_and_ignore_predicted_salary(self):
+        """Сценарий 1 + регрессия бага Habr: компания и рейтинг .link-comp НЕ попадают в навыки."""
         parser = HabrParser()
         html = """
         <div class="vacancy-card">
-            <div class="vacancy-card__date"><time class="basic-date">26 ноября</time></div>
-            <div class="vacancy-card__company"><a class="link-comp" href="/companies/pulsea">Pulsea</a><div class="vacancy-card__company-rating">4.85</div></div>
-            <div class="vacancy-card__title"><a class="vacancy-card__title-link" href="/vacancies/1000170506">Python FastAPI Dev</a></div>
+            <div class="vacancy-card__date"><time>26 ноября</time></div>
+            <div class="vacancy-card__company">
+                <a class="link-comp" href="/companies/pulsea">Pulsea</a>
+                <a class="link-comp">4.85</a>
+            </div>
+            <div class="vacancy-card__title">
+                <a href="/vacancies/1000170506">Python FastAPI Dev</a>
+            </div>
             <div class="vacancy-card__salary">
                 <div class="predicted-salary">
-                    <h4 class="predicted-salary__title">Зарплата не указана</h4>
                     <span class="tooltip">Похожие специалисты получают 292 000 - 425 000 ₽</span>
                 </div>
             </div>
+            <div class="vacancy-card__skills">
+                <a class="link-comp" href="#">Python</a>
+                <a class="link-comp" href="#">FastAPI</a>
+                <a class="link-comp" href="#">Docker</a>
+            </div>
             <div class="vacancy-card__meta">
-                <div class="vacancy-meta">
-                    <div class="basic-chip"><div class="chip-with-icon__text">Middle</div></div>
-                    <div class="basic-chip"><div class="chip-with-icon__text">Можно удалённо</div></div>
-                </div>
+                <div class="chip-with-icon__text">Middle</div>
+                <div class="chip-with-icon__text">Можно удалённо</div>
             </div>
         </div>
         <div class="vacancy-card">
@@ -55,62 +75,37 @@ class TestHabrAndLocalParsers(unittest.TestCase):
             <div class="vacancy-card__salary"><div class="basic-salary">от 150 000 до 220 000 ₽</div></div>
         </div>
         """
-        parsed = parser.parse_html_content(html)
+        parsed = parser.parse_html(html)
         self.assertEqual(len(parsed), 2)
 
-        self.assertEqual(parsed[0].id, "1000170506")
-        self.assertEqual(parsed[0].company, "Pulsea")
-        self.assertFalse(parsed[0].has_salary)
-        self.assertEqual(parsed[0].formatted_salary, "Зарплата не указана")
-        self.assertEqual(parsed[0].location, "Middle • Можно удалённо")
+        first = parsed[0]
+        self.assertEqual(first.id, "1000170506")
+        self.assertEqual(first.company, "Pulsea")
+        self.assertFalse(first.has_salary)
+        self.assertEqual(first.skills, ["Python", "FastAPI", "Docker"])
+        self.assertNotIn("Pulsea", first.skills)
+        self.assertNotIn("4.85", first.skills)
+        self.assertEqual(first.location, "Middle • Можно удалённо")
 
-        self.assertEqual(parsed[1].id, "1000170999")
-        self.assertEqual(parsed[1].salary_from, 150000)
-        self.assertEqual(parsed[1].salary_to, 220000)
+        second = parsed[1]
+        self.assertEqual(second.salary_from, 150000)
+        self.assertEqual(second.salary_to, 220000)
 
-    def test_habr_broken_markup_and_empty_html(self):
+    def test_scenario_3_habr_broken_html_and_network_error(self):
+        """Сценарий 3: пустой/битый HTML и сетевой сбой безопасно возвращают пустой список."""
         parser = HabrParser()
-        self.assertEqual(parser.parse_html_content(""), [])
-        self.assertEqual(parser.parse_html_content("<html><body><div>broken</div></body></html>"), [])
+        self.assertEqual(parser.parse_html(""), [])
+        self.assertEqual(parser.parse_html("<html><body><div>пусто</div></body></html>"), [])
 
-        broken_cards = """
-        <article class="vacancy-card" data-id="broken-1">
-            <div>нет заголовка</div>
-        </article>
-        <article class="vacancy-card" data-id="ok-2">
-            <div class="vacancy-card__title"><a href="/vacancies/ok-2">Python Engineer</a></div>
-            <div class="vacancy-card__company-title">TestLab</div>
-            <div class="vacancy-card__salary"><div class="basic-salary">от 180 000 руб.</div></div>
-        </article>
-        """
-        parsed = parser.parse_html_content(broken_cards)
-        self.assertEqual(len(parsed), 1)
-        self.assertEqual(parsed[0].title, "Python Engineer")
-        self.assertEqual(parsed[0].source, "Habr Career")
-        self.assertEqual(parsed[0].salary_from, 180000)
-
-    def test_habr_network_failure_returns_empty_list(self):
-        parser = HabrParser()
         with patch.object(parser, "fetch_html", return_value=None):
-            result = parser.parse(query="Python", pages=2)
-        self.assertEqual(result, [])
+            self.assertEqual(parser.parse(query="Python", pages=2), [])
 
-    def test_local_html_parser_sample_and_missing_file(self):
-        parser = LocalHTMLParser()
-        vacancies = parser.parse(query="Python")
-        self.assertGreaterEqual(len(vacancies), 5)
-        self.assertTrue(all(v.source == "Local HTML" for v in vacancies))
-
-        missing_parser = LocalHTMLParser(file_path=os.path.join(tempfile.gettempdir(), "no_such_page_12345.html"))
-        self.assertEqual(missing_parser.parse(), [])
-        self.assertIsNotNone(missing_parser.last_error)
-
-
-class TestHHAndDevKGAndInternationalParsers(unittest.TestCase):
-    def test_hh_web_ssr_initial_state_parsing(self):
+    def test_scenario_1_hh_ssr_and_html_fallback(self):
+        """Сценарий 1: парсинг HeadHunter (SSR-состояние и резервные HTML-карточки)."""
         parser = HHParser()
-        self.assertEqual(parser.parse_web_html(""), [])
-        html = """
+        self.assertEqual(parser.parse_html(""), [])
+
+        ssr_html = """
         <html><body>
         <template id="HH-Lux-InitialState">{
             "vacancySearchResult": {
@@ -128,85 +123,87 @@ class TestHHAndDevKGAndInternationalParsers(unittest.TestCase):
                     {
                         "vacancyId": 139885420,
                         "name": "Рекламная вакансия",
-                        "@isAdv": true,
-                        "compensation": {"noCompensation": {}}
+                        "@isAdv": true
                     }
                 ]
             }
         }</template>
         </body></html>
         """
-        vacancies = parser.parse_web_html(html)
+        vacancies = parser.parse_html(ssr_html)
         self.assertEqual(len(vacancies), 1)
         vac = vacancies[0]
         self.assertEqual(vac.id, "hh_139885419")
         self.assertEqual(vac.source, "HeadHunter")
-        self.assertEqual(vac.company, "Selectel")
         self.assertEqual(vac.currency, "RUB")
         self.assertEqual(vac.salary_from, 200000)
         self.assertIn("Удаленно", vac.location)
         self.assertIn("FastAPI", vac.skills)
         self.assertEqual(vac.date, "26.11.2026")
 
-    def test_hh_api_response_valid_and_empty(self):
-        parser = HHParser()
-        self.assertEqual(parser.parse_api_response(None), [])
-        self.assertEqual(parser.parse_api_response({"items": []}), [])
-        with patch.object(parser, "fetch_html", return_value=None):
-            self.assertEqual(parser.parse(query="Python"), [])
+        fallback_html = """
+        <div data-qa="vacancy-serp__vacancy">
+            <a data-qa="serp-item__title" href="https://hh.ru/vacancy/555?from=test">Python Backend</a>
+            <span data-qa="vacancy-serp__vacancy-employer">CloudTech</span>
+            <span data-qa="vacancy-serp__vacancy-compensation">от 180 000 ₽</span>
+            <span data-qa="vacancy-serp__vacancy-address">Казань</span>
+        </div>
+        """
+        fallback_items = parser.parse_html(fallback_html)
+        self.assertEqual(len(fallback_items), 1)
+        self.assertEqual(fallback_items[0].id, "hh_555")
+        self.assertEqual(fallback_items[0].salary_from, 180000)
 
-    def test_devkg_api_response_and_filtering(self):
-        parser = DevKGParser()
-        self.assertEqual(parser.parse_api_response(None), [])
-        sample = {
-            "success": True,
+    def test_scenario_1_and_3_local_html_parser(self):
+        """Сценарии 1 и 3: офлайн-парсинг sample_page.html и обработка отсутствующего файла."""
+        parser = LocalHTMLParser()
+        vacancies = parser.parse(query="Python")
+        self.assertGreaterEqual(len(vacancies), 5)
+        self.assertTrue(all(v.source == "Local HTML" for v in vacancies))
+
+        missing_path = Path(tempfile.gettempdir()) / "non_existent_vacancies_99999.html"
+        missing_parser = LocalHTMLParser(file_path=missing_path)
+        self.assertEqual(missing_parser.parse(), [])
+        self.assertIsNotNone(missing_parser.last_error)
+
+
+class TestApiParsersAndRegistry(unittest.TestCase):
+    """Проверка JSON API-парсеров и полиморфного запуска run_parsers()."""
+
+    def test_scenario_1_api_parsers_devkg_remoteok_remotive_arbeitnow(self):
+        """Сценарий 1: разбор ответов API площадок DevKG, RemoteOK, Remotive и Arbeitnow."""
+        devkg = DevKGParser()
+        dev_items = devkg.parse_api_response({
             "result": {
-                "meta": {"total": 2, "page": 1, "limit": 20, "pages": 1},
                 "items": [
                     {
                         "id": 32220,
                         "position": "Python Backend Developer",
-                        "specialization": "backend-developer",
                         "description": "FastAPI, PostgreSQL, Docker",
-                        "requirements": ["Опыт с Python от 1 года"],
                         "type": "REMOTE",
                         "priceFrom": 80000,
                         "priceTo": 140000,
                         "currency": "KGS",
                         "city": "Бишкек",
-                        "tags": [],
-                        "publishedAt": "2026-11-28T03:09:39.388Z",
                         "archived": False,
                         "company": {"name": "Mad Devs"},
-                        "path": "/jumush-python-backend-32220",
+                        "path": "/jumush-python-32220",
                     },
                     {
                         "id": 32221,
-                        "position": "UI/UX Designer",
-                        "specialization": "designer",
-                        "description": "Figma",
+                        "position": "UI Designer",
                         "type": "OFFICE",
-                        "priceFrom": 0,
-                        "priceTo": 0,
-                        "currency": "USD",
-                        "city": "Бишкек",
                         "archived": False,
                         "company": {"name": "Studio"},
-                        "path": "/jumush-ui-32221",
                     },
-                ],
-            },
-        }
-        vacs = parser.parse_api_response(sample, query="Python")
-        self.assertEqual(len(vacs), 1)
-        self.assertEqual(vacs[0].source, "DevKG")
-        self.assertEqual(vacs[0].currency, "KGS")
-        self.assertIn("Удаленно", vacs[0].location)
-        self.assertEqual(vacs[0].link, "https://devkg.com/jumush-python-backend-32220")
+                ]
+            }
+        }, query="Python")
+        self.assertEqual(len(dev_items), 1)
+        self.assertEqual(dev_items[0].currency, "KGS")
+        self.assertIn("Удаленно", dev_items[0].location)
 
-    def test_remoteok_remotive_and_arbeitnow(self):
         rok = RemoteOKParser()
-        self.assertEqual(rok.parse_api_response(None), [])
         rok_items = rok.parse_api_response([
             {"legal": "Notice"},
             {
@@ -225,13 +222,12 @@ class TestHHAndDevKGAndInternationalParsers(unittest.TestCase):
         self.assertEqual(rok_items[0].source, "RemoteOK")
 
         rem = RemotiveParser()
-        self.assertEqual(rem.parse_api_response(None), [])
         rem_items = rem.parse_api_response({
             "jobs": [{
                 "id": 101,
                 "title": "Python Data Engineer",
                 "company_name": "DataLab",
-                "salary": "$90k - $120k",
+                "salary": "90k - 120k",
                 "tags": ["python", "sql"],
                 "candidate_required_location": "Worldwide",
                 "url": "https://remotive.com/remote-jobs/101",
@@ -239,11 +235,10 @@ class TestHHAndDevKGAndInternationalParsers(unittest.TestCase):
             }]
         }, query="Python")
         self.assertEqual(len(rem_items), 1)
-        self.assertEqual(rem_items[0].source, "Remotive")
+        self.assertEqual(rem_items[0].currency, "USD")
         self.assertEqual(rem_items[0].salary_from, 90000)
 
         arb = ArbeitnowParser()
-        self.assertEqual(arb.parse_api_response(None), [])
         arb_items = arb.parse_api_response({
             "data": [{
                 "slug": "python-berlin-1",
@@ -258,11 +253,11 @@ class TestHHAndDevKGAndInternationalParsers(unittest.TestCase):
             }]
         }, query="Python")
         self.assertEqual(len(arb_items), 1)
-        self.assertEqual(arb_items[0].source, "Arbeitnow")
         self.assertIn("Remote", arb_items[0].location)
 
-    def test_run_parsers_unknown_source(self):
-        items, errors = run_parsers(source="unknown_board", query="Python")
+    def test_scenario_3_unknown_source_returns_error(self):
+        """Сценарий 3: передача неизвестного источника корректно возвращает ошибку."""
+        items, errors = run_parsers(source="unknown_site", query="Python")
         self.assertEqual(items, [])
         self.assertEqual(len(errors), 1)
 

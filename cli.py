@@ -1,30 +1,54 @@
-"""Интерактивное консольное меню, ввод параметров и табличный вывод вакансий."""
+"""Интерактивное консольное меню, валидация ввода и табличный вывод вакансий."""
 
-import threading
-import webbrowser
-from typing import List, Optional
-
-from analytics import VacancyService
-from models import Vacancy
+from analytics import VacancyAnalyzer
+from models import CURRENCY_SYMBOLS, Vacancy
 from parsers import SOURCE_OPTIONS, run_parsers
-from server import create_server
-from storage import DataManager
+from server import run_server
+from storage import VacancyStorage
+
+
+def format_console_card(vac: Vacancy, index: int) -> str:
+    """Форматирует подробную карточку одной вакансии для вывода в консоль."""
+    if vac.skills:
+        skills_preview = ", ".join(vac.skills[:6])
+        if len(vac.skills) > 6:
+            skills_preview += f" (+{len(vac.skills) - 6})"
+    else:
+        skills_preview = "Не указаны"
+
+    lines = [
+        f"[{index}] {vac.title} ({vac.source})",
+        f"    Компания : {vac.company}",
+        f"    Зарплата : {vac.formatted_salary}",
+        f"    Локация  : {vac.location}",
+        f"    Стек     : {skills_preview}",
+        f"    Дата     : {vac.date or 'Не указана'}",
+        f"    Ссылка   : {vac.link or '-'}",
+    ]
+    return "\n".join(lines)
 
 
 class ConsoleApp:
-    """Контроллер интерактивного CLI."""
+    """
+    Контроллер консольного интерфейса (CLI).
 
-    def __init__(self, storage: Optional[DataManager] = None):
-        self.storage = storage or DataManager()
-        self.vacancies: List[Vacancy] = self.storage.load_json()
+    Объединяет все обязательные операции программы:
+    сбор вакансий, поиск/фильтрацию, сортировку, статистику,
+    сохранение и повторную загрузку JSON/CSV, а также запуск веб-интерфейса.
+    """
+
+    def __init__(self, storage: VacancyStorage | None = None):
+        self.storage = storage or VacancyStorage()
+        self.vacancies: list[Vacancy] = self.storage.load_json()
+
         if not self.vacancies:
-            print("[i] База пуста. Загрузка локального снимка...")
+            print("[i] Локальная база пуста. Загружаем офлайн-снимок sample_page.html...")
             demo, _ = run_parsers(source="local")
             if demo:
                 self.vacancies = demo
                 self.storage.save_all(self.vacancies)
 
-        self.current_view: List[Vacancy] = list(self.vacancies)
+        self.current_view: list[Vacancy] = list(self.vacancies)
 
     @staticmethod
     def print_header(title: str) -> None:
@@ -42,35 +66,41 @@ class ConsoleApp:
     @staticmethod
     def prompt_int(
         message: str,
-        min_val: Optional[int] = None,
-        max_val: Optional[int] = None,
-    ) -> Optional[int]:
+        min_val: int | None = None,
+        max_val: int | None = None,
+    ) -> int | None:
+        """Безопасно запрашивает у пользователя целое число с проверкой границ."""
         while True:
             raw = input(message).strip()
             if not raw:
                 return None
-            try:
-                val = int(raw)
-                if min_val is not None and val < min_val:
-                    print(f"[!] Значение должно быть не меньше {min_val}.")
-                    continue
-                if max_val is not None and val > max_val:
-                    print(f"[!] Значение должно быть не больше {max_val}.")
-                    continue
-                return val
-            except ValueError:
-                print("[!] Введите целое число.")
 
-    def display_vacancies(self, vacancies: List[Vacancy], limit: int = 15) -> None:
+            try:
+                value = int(raw)
+            except ValueError:
+                print("[!] Ошибка ввода: введите целое число.")
+                continue
+
+            if min_val is not None and value < min_val:
+                print(f"[!] Ошибка ввода: значение не может быть меньше {min_val}.")
+                continue
+            if max_val is not None and value > max_val:
+                print(f"[!] Ошибка ввода: значение не может быть больше {max_val}.")
+                continue
+
+            return value
+
+    def display_vacancies(self, vacancies: list[Vacancy], limit: int = 15) -> None:
+        """Выводит компактную таблицу вакансий и позволяет открыть карточку по номеру."""
         if not vacancies:
-            print("[i] Список вакансий пуст.")
+            print("[i] По заданным условиям вакансий не найдено.")
             return
 
         shown = vacancies[:limit]
         print(f"\nПоказано {len(shown)} из {len(vacancies)}:")
         header = (
-            f"{'№':>3} | {'Должность':<32} | {'Компания':<18} | "
-            f"{'Зарплата':<20} | {'Площадка':<12} | {'Локация':<18}"
+            f"{'№':>3} | {'Должность':<30} | {'Компания':<18} | "
+            f"{'Зарплата':<20} | {'Площадка':<12}"
         )
         sep = "-" * len(header)
         print(sep)
@@ -78,204 +108,157 @@ class ConsoleApp:
         print(sep)
 
         for idx, vac in enumerate(shown, start=1):
-            row = (
+            print(
                 f"{idx:>3} | "
-                f"{self._truncate(vac.title, 32):<32} | "
+                f"{self._truncate(vac.title, 30):<30} | "
                 f"{self._truncate(vac.company, 18):<18} | "
                 f"{self._truncate(vac.formatted_salary, 20):<20} | "
-                f"{self._truncate(vac.source, 12):<12} | "
-                f"{self._truncate(vac.location, 18):<18}"
+                f"{self._truncate(vac.source, 12):<12}"
             )
-            print(row)
 
         print(sep)
         if len(vacancies) > limit:
-            print(f"Остальные {len(vacancies) - limit} записей доступны через фильтр, CSV или веб-интерфейс.")
+            print(f"[i] Остальные {len(vacancies) - limit} записей доступны через фильтр, CSV или веб-интерфейс.")
 
         detail_idx = self.prompt_int(
-            "Номер строки для карточки с описанием и ссылкой (Enter — пропустить): ",
+            "Номер строки для подробной карточки (Enter — пропустить): ",
             min_val=1,
             max_val=len(shown),
         )
         if detail_idx is not None:
-            print("\n" + VacancyService.format_console_card(shown[detail_idx - 1], detail_idx))
+            print("\n" + format_console_card(shown[detail_idx - 1], detail_idx))
 
-    def _choose_source(self) -> Optional[str]:
-        print("\nПлощадки сбора:")
+    def _choose_source(self) -> str:
+        """Выводит список доступных площадок и возвращает выбранный ключ."""
+        print("\nПлощадки для сбора:")
         for idx, opt in enumerate(SOURCE_OPTIONS, start=1):
             suffix = " (офлайн HTML)" if opt["key"] == "local" else ""
-            print(f"{idx}. {opt['label']}{suffix}")
+            print(f"  {idx}. {opt['label']}{suffix}")
 
         choice = self.prompt_int(
-            f"Выберите площадку [1-{len(SOURCE_OPTIONS)}, по умолчанию 1]: ",
+            f"Выберите площадку [1-{len(SOURCE_OPTIONS)}, Enter — Все площадки]: ",
             min_val=1,
             max_val=len(SOURCE_OPTIONS),
         )
-        selected = SOURCE_OPTIONS[(choice or 1) - 1]
-        return selected["key"]
+        return SOURCE_OPTIONS[(choice or 1) - 1]["key"]
 
     def _choose_query(self) -> str:
+        """Предлагает выбрать профессию из списка или ввести запрос вручную."""
         professions = self.storage.load_professions()
-        if professions:
-            print("\nОтслеживаемые профессии:")
-            for idx, prof in enumerate(professions, start=1):
-                print(f"{idx}. {prof}")
-            print("0. Ввести запрос вручную / без фильтра")
+        print("\nСпециальность / поисковый запрос:")
+        for idx, prof in enumerate(professions, start=1):
+            print(f"  {idx}. {prof}")
+        print("  0. Ввести свой запрос или оставить пустым (все вакансии)")
 
-            raw = input("Выберите номер профессии или введите запрос: ").strip()
-            if not raw or raw == "0":
-                return input("Поисковый запрос (Enter — все): ").strip()
-            if raw.isdigit():
-                num = int(raw)
-                if 1 <= num <= len(professions):
-                    return professions[num - 1]
-                print("[!] Номер вне диапазона, используется ручной ввод.")
-                return input("Поисковый запрос (Enter — все): ").strip()
-            return raw
-
-        return input("Поисковый запрос (Enter — все): ").strip()
+        raw = input("Номер профессии или текст запроса: ").strip()
+        if not raw:
+            return ""
+        if raw == "0":
+            return input("Введите ключевое слово (Enter — без фильтра): ").strip()
+        if raw.isdigit():
+            num = int(raw)
+            if 1 <= num <= len(professions):
+                return professions[num - 1]
+            print("[!] Номер вне списка — введите запрос вручную.")
+            return input("Введите ключевое слово (Enter — без фильтра): ").strip()
+        return raw
 
     def op_parse_vacancies(self) -> None:
-        self.print_header("Сбор вакансий")
-        source = self._choose_source() or "all"
+        """Операция 1: сбор вакансий с онлайн-площадок или локального HTML."""
+        self.print_header("1. Сбор вакансий")
+        source = self._choose_source()
         query = self._choose_query()
 
         html_file = None
         pages = 1
         if source == "local":
-            custom_path = input("Путь к HTML-файлу [по умолчанию data/sample_page.html]: ").strip()
-            html_file = custom_path or None
+            custom = input("Путь к HTML-файлу [Enter — data/sample_page.html]: ").strip()
+            html_file = custom or None
         else:
-            pages = self.prompt_int("Количество страниц [1-5, по умолчанию 1]: ", min_val=1, max_val=5) or 1
+            pages = self.prompt_int("Количество страниц [1-5, Enter — 1]: ", min_val=1, max_val=5) or 1
 
-        print(f"\n[*] Запуск парсинга (источник: {source}, запрос: '{query or 'все'}')...")
+        print(f"\n[*] Запуск сбора (площадка: {source}, запрос: '{query or 'все'}')...")
         fetched, errors = run_parsers(source=source, query=query, pages=pages, html_file=html_file)
 
         if errors:
-            for err in errors:
-                print(f"[!] {err}")
+            print(f"[!] Завершено с предупреждениями ({len(errors)}). Недоступные сайты пропущены.")
 
         if fetched:
             merged, added = self.storage.merge_vacancies(self.vacancies, fetched)
             self.vacancies = merged
             self.storage.save_all(self.vacancies)
             self.current_view = list(self.vacancies)
-            print(f"[+] Получено: {len(fetched)}. Новых (после дедупликации по URL): {added}. Всего в базе: {len(self.vacancies)}.")
+            print(
+                f"[+] Собрано: {len(fetched)} | Новых (без дублей): {added} | "
+                f"Всего в базе: {len(self.vacancies)}"
+            )
         else:
             print("[i] Новые вакансии не получены.")
 
-    def op_manage_professions(self) -> None:
-        while True:
-            self.print_header("Список профессий (data/professions.json)")
-            professions = self.storage.load_professions()
-            if professions:
-                for idx, prof in enumerate(professions, start=1):
-                    print(f"{idx}. {prof}")
-            else:
-                print("[i] Список профессий пуст.")
-
-            print("-" * 72)
-            print("1. Добавить профессию")
-            print("2. Редактировать профессию")
-            print("3. Удалить профессию")
-            print("0. Вернуться в меню")
-
-            action = input("Выбор (0-3): ").strip()
-            if action == "0":
-                break
-            if action == "1":
-                name = input("Название новой профессии: ").strip()
-                try:
-                    updated, added = self.storage.add_profession(name)
-                    self.storage.export_to_web_js(self.vacancies, professions=updated)
-                    print("[+] Добавлено." if added else "[i] Такая профессия уже есть.")
-                except ValueError as err:
-                    print(f"[!] {err}")
-            elif action == "2":
-                if not professions:
-                    continue
-                idx = self.prompt_int("Номер профессии для изменения: ", min_val=1, max_val=len(professions))
-                if idx is None:
-                    continue
-                old_name = professions[idx - 1]
-                new_name = input(f"Новое название для '{old_name}': ").strip()
-                try:
-                    updated, ok = self.storage.update_profession(old_name, new_name)
-                    if ok:
-                        self.storage.export_to_web_js(self.vacancies, professions=updated)
-                        print("[+] Обновлено.")
-                    else:
-                        print("[!] Позиция не найдена.")
-                except ValueError as err:
-                    print(f"[!] {err}")
-            elif action == "3":
-                if not professions:
-                    continue
-                idx = self.prompt_int("Номер профессии для удаления: ", min_val=1, max_val=len(professions))
-                if idx is None:
-                    continue
-                updated, ok = self.storage.remove_profession(professions[idx - 1])
-                if ok:
-                    self.storage.export_to_web_js(self.vacancies, professions=updated)
-                    print("[+] Удалено.")
-                else:
-                    print("[!] Позиция не найдена.")
-            else:
-                print("[!] Выберите пункт от 0 до 3.")
-
     def op_search_filter(self) -> None:
-        self.print_header("Поиск и фильтр по площадке")
-        keyword = input("Ключевое слово (название, компания, навык, город; Enter — пропустить): ").strip()
+        """Операция 2: поиск и фильтрация по специальности, навыку и площадке."""
+        self.print_header("2. Поиск и фильтрация по специальности / площадке")
+        keyword = input("Специальность, навык, компания или город (Enter — пропустить): ").strip()
 
-        available_sources = sorted({v.source for v in self.vacancies})
+        sources_set: set[str] = set()
+        for vac in self.vacancies:
+            sources_set.add(vac.source)
+        available_sources = sorted(sources_set)
+
         selected_source = None
         if available_sources:
-            print("Доступные площадки в базе:")
-            print("0. Все")
+            print("\nПлощадки в текущей базе:")
+            print("  0. Все площадки")
             for idx, src in enumerate(available_sources, start=1):
-                print(f"{idx}. {src}")
+                print(f"  {idx}. {src}")
+
             src_idx = self.prompt_int(
-                f"Фильтр по площадке [0-{len(available_sources)}, Enter — все]: ",
+                f"Выберите площадку [0-{len(available_sources)}, Enter — все]: ",
                 min_val=0,
                 max_val=len(available_sources),
             )
             if src_idx and src_idx > 0:
                 selected_source = available_sources[src_idx - 1]
 
-        filtered = VacancyService.filter_vacancies(
+        if not keyword and not selected_source:
+            print("[!] Вы не задали ни ключевое слово, ни площадку — показана вся база.")
+
+        self.current_view = VacancyAnalyzer.filter_vacancies(
             self.vacancies,
             keyword=keyword,
             source=selected_source,
         )
-        self.current_view = filtered
-        print(f"\n[+] Найдено: {len(filtered)}")
-        self.display_vacancies(filtered)
+        print(f"\n[+] Найдено вакансий: {len(self.current_view)}")
+        self.display_vacancies(self.current_view)
 
     def op_filter_salary(self) -> None:
-        self.print_header("Фильтр по минимальной зарплате")
-        min_salary = self.prompt_int("Минимальная зарплата (Enter — отмена): ", min_val=0)
+        """Операция 3: фильтрация по минимальной зарплате и валюте."""
+        self.print_header("3. Фильтр по минимальной зарплате")
+        min_salary = self.prompt_int("Минимальная зарплата (>= 0, Enter — отмена): ", min_val=0)
         if min_salary is None:
             return
 
-        include_raw = input("Показывать вакансии без указанной з/п? (д/н, по умолчанию 'д'): ").strip().lower()
-        include_no_salary = include_raw not in ("н", "n", "нет", "no")
+        currency = input("Валюта (RUB / USD / EUR / KGS, Enter — любая): ").strip().upper() or None
+        include_raw = input("Показывать вакансии без указанной з/п? (д/н, Enter — нет): ").strip().lower()
+        include_no_salary = include_raw in ("д", "да", "y", "yes")
 
-        filtered = VacancyService.filter_vacancies(
+        self.current_view = VacancyAnalyzer.filter_vacancies(
             self.vacancies,
             min_salary=min_salary,
             include_no_salary=include_no_salary,
+            currency=currency,
         )
-        self.current_view = filtered
-        print(f"\n[+] Найдено: {len(filtered)}")
-        self.display_vacancies(filtered)
+        print(f"\n[+] Найдено вакансий: {len(self.current_view)}")
+        self.display_vacancies(self.current_view)
 
     def op_sort_vacancies(self) -> None:
-        self.print_header("Сортировка")
-        print("1. По зарплате (убывание)")
-        print("2. По зарплате (возрастание)")
-        print("3. По должности (А-Я)")
-        print("4. По компании (А-Я)")
-        print("5. По площадке (А-Я)")
+        """Операция 4: сортировка текущей выборки."""
+        self.print_header("4. Сортировка текущей выборки")
+        print("  1. По зарплате (сначала высокие)")
+        print("  2. По зарплате (сначала низкие)")
+        print("  3. По должности (А-Я)")
+        print("  4. По компании (А-Я)")
+        print("  5. По площадке (А-Я)")
 
         modes = {
             "1": ("salary", True),
@@ -284,130 +267,192 @@ class ConsoleApp:
             "4": ("company", False),
             "5": ("source", False),
         }
-        choice = input("Режим (1-5): ").strip()
+        choice = input("Выберите режим (1-5): ").strip()
         if choice not in modes:
-            print("[!] Неверный режим сортировки.")
+            print("[!] Ошибка ввода: выберите пункт от 1 до 5.")
             return
 
         sort_by, descending = modes[choice]
-        self.current_view = VacancyService.sort_vacancies(
+        self.current_view = VacancyAnalyzer.sort_vacancies(
             self.current_view,
             sort_by=sort_by,
             descending=descending,
         )
         self.display_vacancies(self.current_view)
 
-    def op_export_csv(self) -> None:
-        self.print_header("Экспорт в CSV")
-        if not self.current_view:
-            print("[!] Список пуст.")
-            return
-
-        default_path = self.storage.csv_path
-        custom_path = input(f"Файл назначения [{default_path}]: ").strip()
-        target_path = custom_path or default_path
-
-        if self.storage.export_csv(self.current_view, filepath=target_path):
-            print(f"[+] Сохранено в {target_path} (кодировка utf-8-sig).")
-
-    def op_open_web(self) -> None:
-        self.print_header("Веб-интерфейс")
-        self.storage.export_to_web_js(self.vacancies)
-
-        try:
-            server = create_server(host="127.0.0.1", port=8000, storage=self.storage, quiet=True)
-        except OSError:
-            server = create_server(host="127.0.0.1", port=0, storage=self.storage, quiet=True)
-
-        port = server.server_address[1]
-        url = f"http://127.0.0.1:{port}"
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-
-        print(f"[+] Локальный сервер запущен: {url}")
-        try:
-            webbrowser.open(url)
-        except Exception as err:
-            print(f"[!] Откройте адрес вручную: {url} ({err})")
-
-        try:
-            input("Нажмите Enter для остановки сервера и возврата в меню...")
-        finally:
-            server.shutdown()
-            server.server_close()
-            print("[i] Сервер остановлен.")
-
     def op_show_statistics(self) -> None:
-        self.print_header("Статистика")
-        stats = VacancyService.calculate_statistics(self.current_view)
+        """Операция 5: статистика и аналитика по текущей выборке."""
+        self.print_header("5. Статистика и аналитика")
+        stats = VacancyAnalyzer.calculate_statistics(self.current_view)
 
         print(f"Всего вакансий       : {stats['total']}")
         print(f"С указанной зарплатой: {stats['with_salary']}")
         print(f"Без зарплаты         : {stats['without_salary']}")
         print(f"Удалённый формат     : {stats['remote_count']} ({stats['remote_percent']}%)")
 
-        if stats["avg_salary"] > 0:
-            print("\nЗарплаты (RUB):")
-            print(f"  Минимум : {stats['min_salary']:,} ₽".replace(",", " "))
-            print(f"  Средняя : {stats['avg_salary']:,} ₽".replace(",", " "))
-            print(f"  Максимум: {stats['max_salary']:,} ₽".replace(",", " "))
+        if stats["salary_by_currency"]:
+            print("\nЗарплаты по валютам:")
+            for curr, info in stats["salary_by_currency"].items():
+                symbol = CURRENCY_SYMBOLS.get(curr, curr)
+                min_s = f"{info['min_salary']:,}".replace(",", " ")
+                avg_s = f"{info['avg_salary']:,}".replace(",", " ")
+                max_s = f"{info['max_salary']:,}".replace(",", " ")
+                print(
+                    f"  {curr:<4} ({info['count']:>3} вак.): "
+                    f"мин {min_s} {symbol} | ср {avg_s} {symbol} | макс {max_s} {symbol}"
+                )
 
         if stats["sources"]:
-            print("\nПо площадкам:")
+            print("\nРаспределение по площадкам:")
             for src_name, count in stats["sources"]:
                 print(f"  {src_name:<16}: {count}")
 
         if stats["top_skills"]:
-            print("\nТоп-10 навыков:")
+            print("\nТоп-10 востребованных навыков:")
             for skill, count in stats["top_skills"]:
                 percent = round((count / stats["total"]) * 100, 1)
                 bar = "#" * int(percent // 5)
-                print(f"  {skill:<18} | {count:>2} ({percent:>5}%) {bar}")
+                print(f"  {skill:<18} | {count:>3} ({percent:>5}%) {bar}")
 
-    def op_reset_view(self) -> None:
+    def op_storage_menu(self) -> None:
+        """Операция 6: сохранение, экспорт и повторная загрузка из JSON и CSV."""
+        self.print_header("6. Сохранение и повторная загрузка (JSON и CSV)")
+        print("  1. Сохранить всю базу в JSON и CSV")
+        print("  2. Экспортировать текущую выборку в CSV")
+        print("  3. Повторно загрузить базу из JSON")
+        print("  4. Загрузить вакансии из CSV-файла")
+        print("  0. Назад")
+
+        choice = input("Выберите действие (0-4): ").strip()
+        if choice == "0":
+            return
+        if choice == "1":
+            if self.storage.save_all(self.vacancies):
+                print(f"[+] Сохранено: {self.storage.json_path} и {self.storage.csv_path}")
+        elif choice == "2":
+            custom = input(f"Путь к CSV [Enter — {self.storage.csv_path}]: ").strip()
+            target = custom or self.storage.csv_path
+            if self.storage.export_csv(self.current_view, filepath=target):
+                print(f"[+] Экспортировано {len(self.current_view)} записей в {target} (UTF-8 BOM).")
+        elif choice == "3":
+            custom = input(f"Путь к JSON [Enter — {self.storage.json_path}]: ").strip()
+            loaded = self.storage.load_json(filepath=custom or None)
+            self.vacancies = loaded
+            self.current_view = list(loaded)
+            print(f"[+] Загружено из JSON: {len(loaded)} вакансий.")
+        elif choice == "4":
+            custom = input(f"Путь к CSV [Enter — {self.storage.csv_path}]: ").strip()
+            loaded = self.storage.load_csv(filepath=custom or None)
+            if loaded:
+                self.vacancies = loaded
+                self.current_view = list(loaded)
+                print(f"[+] Загружено из CSV: {len(loaded)} вакансий.")
+            else:
+                print("[i] Не удалось загрузить вакансии из CSV.")
+        else:
+            print("[!] Ошибка ввода: выберите пункт от 0 до 4.")
+
+    def op_manage_professions(self) -> None:
+        """Операция 7: добавление, изменение и удаление отслеживаемых профессий."""
+        while True:
+            self.print_header("7. Список профессий (data/professions.json)")
+            professions = self.storage.load_professions()
+            for idx, prof in enumerate(professions, start=1):
+                print(f"  {idx}. {prof}")
+
+            print("-" * 72)
+            print("  1. Добавить  |  2. Переименовать  |  3. Удалить  |  0. Назад")
+            action = input("Выбор (0-3): ").strip()
+
+            if action == "0":
+                break
+            if action == "1":
+                name = input("Название новой профессии: ").strip()
+                try:
+                    _, added = self.storage.add_profession(name)
+                    print("[+] Профессия добавлена." if added else "[i] Такая профессия уже есть.")
+                except ValueError as err:
+                    print(f"[!] {err}")
+            elif action == "2":
+                idx = self.prompt_int("Номер профессии: ", min_val=1, max_val=len(professions))
+                if idx is None:
+                    continue
+                new_name = input(f"Новое название для '{professions[idx - 1]}': ").strip()
+                try:
+                    _, ok = self.storage.update_profession(professions[idx - 1], new_name)
+                    print("[+] Обновлено." if ok else "[!] Профессия не найдена.")
+                except ValueError as err:
+                    print(f"[!] {err}")
+            elif action == "3":
+                idx = self.prompt_int("Номер профессии для удаления: ", min_val=1, max_val=len(professions))
+                if idx is None:
+                    continue
+                _, ok = self.storage.remove_profession(professions[idx - 1])
+                print("[+] Удалено." if ok else "[!] Профессия не найдена.")
+            else:
+                print("[!] Ошибка ввода: выберите пункт от 0 до 3.")
+
+    def op_reset_and_show(self) -> None:
+        """Операция 8: сбросить фильтры и вывести таблицу."""
         self.current_view = list(self.vacancies)
-        print(f"[+] Фильтры сброшены. Записей: {len(self.current_view)}.")
+        print(f"[+] Фильтры сброшены. Всего вакансий: {len(self.current_view)}.")
+        self.display_vacancies(self.current_view)
+
+    def op_open_web(self) -> None:
+        """Операция 9: запуск локального веб-сервера и открытие браузера."""
+        self.print_header("9. Веб-интерфейс dev-job-parser")
+        self.storage.save_json(self.vacancies)
+        run_server(host="127.0.0.1", port=8000, open_browser=True, storage=self.storage)
 
     def run(self) -> None:
+        """Главный цикл консольного меню."""
         while True:
-            self.print_header("parser-it-job")
-            print(f"В базе: {len(self.vacancies)} | Выборка: {len(self.current_view)}")
+            self.print_header("dev-job-parser — Парсер IT-вакансий")
+            print(f"В базе: {len(self.vacancies)} | Текущая выборка: {len(self.current_view)}")
             print("-" * 72)
-            print("1. Сбор вакансий (выбор площадки и профессии)")
-            print("2. Управление списком профессий")
-            print("3. Поиск по ключевому слову и площадке")
-            print("4. Фильтр по минимальной зарплате")
-            print("5. Сортировка")
-            print("6. Экспорт в CSV")
-            print("7. Запустить веб-интерфейс")
-            print("8. Статистика")
-            print("9. Сбросить фильтры")
-            print("0. Выход")
+            print("  1. Сбор вакансий (онлайн-площадки / локальный HTML)")
+            print("  2. Поиск и фильтрация по специальности и площадке")
+            print("  3. Фильтр по минимальной зарплате")
+            print("  4. Сортировка текущей выборки")
+            print("  5. Статистика и аналитика")
+            print("  6. Сохранение и повторная загрузка (JSON и CSV)")
+            print("  7. Управление списком профессий")
+            print("  8. Сбросить фильтры и показать таблицу")
+            print("  9. Запустить веб-интерфейс")
+            print("  0. Выход")
             print("-" * 72)
 
-            choice = input("Пункт (0-9): ").strip()
+            try:
+                choice = input("Выберите пункт меню (0-9): ").strip()
+            except EOFError:
+                print("\nВыход.")
+                break
+
             if choice == "1":
                 self.op_parse_vacancies()
             elif choice == "2":
-                self.op_manage_professions()
-            elif choice == "3":
                 self.op_search_filter()
-            elif choice == "4":
+            elif choice == "3":
                 self.op_filter_salary()
-            elif choice == "5":
+            elif choice == "4":
                 self.op_sort_vacancies()
-            elif choice == "6":
-                self.op_export_csv()
-            elif choice == "7":
-                self.op_open_web()
-            elif choice == "8":
+            elif choice == "5":
                 self.op_show_statistics()
+            elif choice == "6":
+                self.op_storage_menu()
+            elif choice == "7":
+                self.op_manage_professions()
+            elif choice == "8":
+                self.op_reset_and_show()
             elif choice == "9":
-                self.op_reset_view()
+                self.op_open_web()
             elif choice == "0":
-                print("Выход.")
+                print("До свидания!")
                 break
             else:
-                print("[!] Некорректный пункт меню (0-9).")
+                print("[!] Неверный пункт меню. Введите число от 0 до 9.")
 
-            input("\nEnter — продолжить...")
+            try:
+                input("\nНажмите Enter, чтобы вернуться в меню...")
+            except EOFError:
+                break

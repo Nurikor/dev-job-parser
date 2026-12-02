@@ -1,23 +1,53 @@
+/* ==========================================================================
+   Темы оформления (CSS-переменные): тёмная черно-янтарная по умолчанию
+   и переключаемая светлая янтарная тема через [data-theme="light"]
+   ========================================================================== */
+
 :root {
-    --bg-page: #09090B;
-    --bg-card: #121215;
-    --bg-elevated: #18181C;
-    --bg-hover: #1E1E24;
-    --border-color: #27272D;
-    --text-primary: #F4F4F5;
+    --bg-page: #0F0F12;
+    --bg-card: #18181D;
+    --bg-elevated: #212128;
+    --bg-hover: #282831;
+    --border-color: #2A2A32;
+    --text-primary: #F3F4F6;
     --text-secondary: #9CA3AF;
+
     --accent: #FFC800;
     --accent-hover: #E5B400;
-    --accent-text: #09090B;
-    --accent-soft: rgba(255, 200, 0, 0.12);
-    --accent-border: rgba(255, 200, 0, 0.32);
+    --accent-on: #111111;
+    --accent-fg: #FFC800;
+    --accent-soft: rgba(255, 200, 0, 0.14);
+    --accent-border: rgba(255, 200, 0, 0.36);
+
     --danger: #EF4444;
+    --backdrop: rgba(15, 15, 18, 0.8);
     --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --radius-md: 8px;
     --radius-lg: 12px;
-    --transition: all 0.16s ease;
+    --transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
+[data-theme="light"] {
+    --bg-page: #F8F9FA;
+    --bg-card: #FFFFFF;
+    --bg-elevated: #F3F4F6;
+    --bg-hover: #ECEEF2;
+    --border-color: #E5E7EB;
+    --text-primary: #18181B;
+    --text-secondary: #52525B;
+
+    --accent: #FFC800;
+    --accent-hover: #E5B400;
+    --accent-on: #111111;
+    --accent-fg: #B8860B;
+    --accent-soft: rgba(255, 200, 0, 0.2);
+    --accent-border: rgba(184, 134, 11, 0.45);
+
+    --danger: #DC2626;
+    --backdrop: rgba(24, 24, 27, 0.55);
+}
+
+/* Базовый сброс и типографика */
 * {
     margin: 0;
     padding: 0;
@@ -32,6 +62,21 @@ body {
     min-height: 100vh;
 }
 
+code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    color: var(--accent-fg);
+}
+
+.is-hidden {
+    display: none !important;
+}
+
+/* Векторные SVG-иконки */
 .icon {
     width: 20px;
     height: 20px;
@@ -54,9 +99,10 @@ body {
 }
 
 .accent-icon {
-    color: var(--accent);
+    color: var(--accent-fg);
 }
 
+/* Сетка приложения */
 .app-layout {
     max-width: 1360px;
     margin: 0 auto;
@@ -66,11 +112,13 @@ body {
     gap: 18px;
 }
 
-/* Header */
+/* Шапка */
 .navbar {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     padding: 14px 20px;
@@ -91,18 +139,17 @@ body {
     justify-content: center;
     background: var(--accent-soft);
     border: 1px solid var(--accent-border);
-    color: var(--accent);
+    color: var(--accent-fg);
     border-radius: var(--radius-md);
 }
 
 .brand-text h1 {
     font-size: 1.15rem;
     font-weight: 700;
-    letter-spacing: -0.01em;
 }
 
 .badge-sub {
-    font-size: 0.75rem;
+    font-size: 0.76rem;
     color: var(--text-secondary);
     font-family: var(--font-mono);
 }
@@ -110,20 +157,42 @@ body {
 .nav-actions {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
 }
 
 .last-updated {
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     color: var(--text-secondary);
     background-color: var(--bg-elevated);
     border: 1px solid var(--border-color);
-    padding: 6px 12px;
+    padding: 6px 10px;
     border-radius: var(--radius-md);
     font-family: var(--font-mono);
 }
 
-/* Buttons */
+/* Баннер автономного режима */
+.offline-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+    background-color: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-lg);
+    font-size: 0.86rem;
+}
+
+.offline-banner-text {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+}
+
+/* Кнопки */
 .btn {
     display: inline-flex;
     align-items: center;
@@ -131,7 +200,7 @@ body {
     gap: 8px;
     padding: 8px 14px;
     border-radius: var(--radius-md);
-    font-size: 0.875rem;
+    font-size: 0.86rem;
     font-weight: 600;
     cursor: pointer;
     border: 1px solid transparent;
@@ -152,7 +221,7 @@ body {
 
 .btn-primary {
     background-color: var(--accent);
-    color: var(--accent-text);
+    color: var(--accent-on);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -164,16 +233,6 @@ body {
     cursor: not-allowed;
 }
 
-.btn-info-mode {
-    background-color: var(--bg-elevated);
-    color: var(--accent);
-    border: 1px solid var(--accent-border);
-}
-
-.btn-info-mode:hover {
-    background-color: var(--accent-soft);
-}
-
 .btn-outline {
     background-color: var(--bg-elevated);
     color: var(--text-primary);
@@ -181,15 +240,20 @@ body {
 }
 
 .btn-outline:hover:not(:disabled) {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--accent-fg);
+    color: var(--accent-fg);
+}
+
+.btn-outline:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .btn-link {
     background: none;
     border: none;
-    color: var(--accent);
-    font-size: 0.85rem;
+    color: var(--accent-fg);
+    font-size: 0.84rem;
     font-weight: 600;
     cursor: pointer;
     display: inline-flex;
@@ -198,7 +262,6 @@ body {
 }
 
 .btn-link:hover {
-    color: var(--accent-hover);
     text-decoration: underline;
 }
 
@@ -212,7 +275,88 @@ body {
     animation: spin 0.9s linear infinite;
 }
 
-/* Control panel */
+/* Поля ввода: flex-обёртка исключает наложение текста на иконку */
+.input-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 12px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    transition: var(--transition);
+}
+
+.input-box-sm {
+    height: 34px;
+    width: 210px;
+}
+
+.input-box:focus-within {
+    border-color: var(--accent-fg);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.input-icon {
+    display: flex;
+    align-items: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.input-box input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.875rem;
+    font-family: inherit;
+    outline: none;
+}
+
+.input-box input::placeholder {
+    color: var(--text-secondary);
+}
+
+.field-control {
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    font-size: 0.875rem;
+    font-family: inherit;
+    transition: var(--transition);
+}
+
+.field-control-sm {
+    width: auto;
+    height: 34px;
+}
+
+.field-control:focus {
+    outline: none;
+    border-color: var(--accent-fg);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.field-error {
+    font-size: 0.78rem;
+    color: var(--danger);
+}
+
+input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+/* Панель сбора и профессий */
 .control-panel {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
@@ -249,11 +393,7 @@ body {
 }
 
 .parse-status.status-accent {
-    color: var(--accent);
-}
-
-.parse-status.status-warn {
-    color: #FBBF24;
+    color: var(--accent-fg);
 }
 
 .parse-status.status-error {
@@ -293,7 +433,6 @@ body {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    align-items: center;
     flex: 1;
 }
 
@@ -308,7 +447,7 @@ body {
 }
 
 .prof-chip.active {
-    border-color: var(--accent);
+    border-color: var(--accent-fg);
     background-color: var(--accent-soft);
 }
 
@@ -323,13 +462,12 @@ body {
 }
 
 .prof-chip.active .prof-chip-select {
-    color: var(--accent);
-    font-weight: 600;
+    color: var(--accent-fg);
+    font-weight: 700;
 }
 
 .prof-chip-actions {
     display: inline-flex;
-    align-items: center;
     border-left: 1px solid var(--border-color);
 }
 
@@ -346,7 +484,7 @@ body {
 }
 
 .prof-icon-btn:hover {
-    color: var(--accent);
+    color: var(--accent-fg);
     background-color: var(--bg-hover);
 }
 
@@ -360,14 +498,7 @@ body {
     align-items: center;
 }
 
-.profession-add-form input {
-    width: 190px;
-    height: 32px;
-    padding: 4px 10px;
-    font-size: 0.82rem;
-}
-
-/* Metrics */
+/* Метрики */
 .metrics-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -392,7 +523,7 @@ body {
     justify-content: center;
     background: var(--accent-soft);
     border: 1px solid var(--accent-border);
-    color: var(--accent);
+    color: var(--accent-fg);
     border-radius: var(--radius-md);
 }
 
@@ -403,7 +534,7 @@ body {
 }
 
 .metric-label {
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -411,13 +542,12 @@ body {
 }
 
 .metric-value {
-    font-size: 1.25rem;
+    font-size: 1.22rem;
     font-weight: 700;
-    color: var(--text-primary);
     font-family: var(--font-mono);
 }
 
-/* Charts */
+/* Диаграммы */
 .charts-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -490,7 +620,6 @@ body {
 .bar-count {
     text-align: right;
     font-family: var(--font-mono);
-    color: var(--text-primary);
     font-weight: 600;
 }
 
@@ -499,15 +628,15 @@ body {
     color: var(--text-secondary);
 }
 
-/* Main content */
+/* Основная область */
 .main-content {
     display: grid;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 310px 1fr;
     gap: 18px;
     align-items: start;
 }
 
-.sidebar-filters .filter-card {
+.filter-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
@@ -543,59 +672,8 @@ body {
 }
 
 .highlight-val {
-    color: var(--accent);
+    color: var(--accent-fg);
     font-family: var(--font-mono);
-}
-
-.input-with-icon {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.input-icon {
-    position: absolute;
-    left: 10px;
-    color: var(--text-secondary);
-    display: flex;
-    pointer-events: none;
-}
-
-.input-with-icon input {
-    padding-left: 34px;
-}
-
-input[type="text"],
-input[type="number"],
-select {
-    width: 100%;
-    height: 38px;
-    padding: 7px 12px;
-    background-color: var(--bg-elevated);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md);
-    color: var(--text-primary);
-    font-size: 0.875rem;
-    font-family: inherit;
-    transition: var(--transition);
-}
-
-input[type="text"]:focus,
-input[type="number"]:focus,
-select:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-input[type="range"] {
-    accent-color: var(--accent);
-    cursor: pointer;
-}
-
-.checkbox-group {
-    flex-direction: row;
-    align-items: center;
 }
 
 .checkbox-label {
@@ -609,9 +687,9 @@ input[type="range"] {
 
 .checkbox-label input {
     accent-color: var(--accent);
-    cursor: pointer;
     width: 15px;
     height: 15px;
+    cursor: pointer;
 }
 
 .skills-tags-cloud {
@@ -632,18 +710,18 @@ input[type="range"] {
 }
 
 .skill-tag:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--accent-fg);
+    color: var(--accent-fg);
 }
 
 .skill-tag.active {
     background-color: var(--accent);
-    color: var(--accent-text);
+    color: var(--accent-on);
     border-color: var(--accent);
-    font-weight: 600;
+    font-weight: 700;
 }
 
-/* Results */
+/* Список вакансий */
 .results-area {
     display: flex;
     flex-direction: column;
@@ -654,6 +732,8 @@ input[type="range"] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     padding: 12px 16px;
@@ -666,7 +746,7 @@ input[type="range"] {
 }
 
 .badge-count {
-    color: var(--accent);
+    color: var(--accent-fg);
     font-family: var(--font-mono);
 }
 
@@ -681,12 +761,6 @@ input[type="range"] {
     color: var(--text-secondary);
 }
 
-.sort-controls select {
-    width: auto;
-    height: 34px;
-    padding: 4px 10px;
-}
-
 .vacancies-grid {
     display: flex;
     flex-direction: column;
@@ -698,16 +772,16 @@ input[type="range"] {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     padding: 18px 20px;
-    transition: var(--transition);
     display: flex;
     flex-direction: column;
     gap: 12px;
     cursor: pointer;
+    transition: var(--transition);
 }
 
 .vacancy-item:hover {
-    background-color: var(--bg-elevated);
-    border-color: var(--accent);
+    background-color: var(--bg-hover);
+    border-color: var(--accent-fg);
 }
 
 .vacancy-item-header {
@@ -720,7 +794,6 @@ input[type="range"] {
 .vacancy-title {
     font-size: 1.05rem;
     font-weight: 600;
-    color: var(--text-primary);
     line-height: 1.35;
 }
 
@@ -740,8 +813,6 @@ input[type="range"] {
 }
 
 .source-badge {
-    display: inline-flex;
-    align-items: center;
     padding: 2px 8px;
     border-radius: 4px;
     font-size: 0.72rem;
@@ -753,7 +824,7 @@ input[type="range"] {
 
 .salary-badge {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-fg);
     border: 1px solid var(--accent-border);
     font-family: var(--font-mono);
     font-weight: 700;
@@ -795,13 +866,13 @@ input[type="range"] {
     color: var(--text-secondary);
 }
 
-/* Empty state */
+/* Пустое состояние и модальное окно */
 .empty-state {
     display: none;
     background-color: var(--bg-card);
     border: 1px dashed var(--border-color);
     border-radius: var(--radius-lg);
-    padding: 44px 24px;
+    padding: 40px 24px;
     text-align: center;
     flex-direction: column;
     align-items: center;
@@ -809,7 +880,7 @@ input[type="range"] {
 }
 
 .empty-icon {
-    color: var(--accent);
+    color: var(--accent-fg);
 }
 
 .empty-state p {
@@ -817,12 +888,11 @@ input[type="range"] {
     font-size: 0.9rem;
 }
 
-/* Modal */
 .modal-backdrop {
     display: none;
     position: fixed;
     inset: 0;
-    background-color: rgba(9, 9, 11, 0.82);
+    background-color: var(--backdrop);
     align-items: center;
     justify-content: center;
     z-index: 1000;
@@ -856,29 +926,28 @@ input[type="range"] {
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: var(--transition);
 }
 
 .modal-close:hover {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--accent-fg);
+    border-color: var(--accent-fg);
 }
 
 .modal-company {
     font-size: 0.85rem;
-    color: var(--accent);
+    color: var(--accent-fg);
     font-weight: 600;
 }
 
 .modal-title {
-    font-size: 1.3rem;
+    font-size: 1.28rem;
     margin-top: 4px;
 }
 
 .modal-salary {
     margin-top: 8px;
     font-size: 1.05rem;
-    color: var(--accent);
+    color: var(--accent-fg);
     font-family: var(--font-mono);
     font-weight: 700;
 }
@@ -920,7 +989,7 @@ input[type="range"] {
     padding: 12px;
 }
 
-/* Responsive */
+/* Адаптивность */
 @media (max-width: 1024px) {
     .control-grid {
         grid-template-columns: 1fr 1fr;
@@ -940,19 +1009,8 @@ input[type="range"] {
         grid-template-columns: 1fr;
     }
 
-    .sidebar-filters .filter-card {
+    .filter-card {
         position: static;
-    }
-
-    .navbar {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 12px;
-    }
-
-    .nav-actions {
-        width: 100%;
-        justify-content: space-between;
     }
 
     .control-grid {

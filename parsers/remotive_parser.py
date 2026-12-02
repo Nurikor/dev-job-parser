@@ -1,35 +1,41 @@
 """Парсер международных удалённых IT-вакансий с Remotive (remotive.com)."""
 
-from typing import Any, Dict, List
+from typing import Any
 
 from models import Vacancy
-from parsers.base_parser import BaseParser
+from parsers.base_parser import BaseParser, DEFAULT_TIMEOUT
 
 
 class RemotiveParser(BaseParser):
-    """Загружает удалённые вакансии через публичный API https://remotive.com/api/remote-jobs."""
+    """Загружает удалённые вакансии через API https://remotive.com/api/remote-jobs."""
 
     source_key = "remotive"
     source_name = "Remotive"
     BASE_URL = "https://remotive.com/api/remote-jobs"
 
-    def __init__(self, timeout: int = 12):
+    def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         super().__init__(timeout=timeout)
         self.session.headers.update({"Accept": "application/json"})
 
-    def parse_api_response(self, data: Any, query: str = "", limit: int = 20) -> List[Vacancy]:
+    def parse_api_response(
+        self,
+        data: Any,
+        query: str = "",
+        limit: int = 20,
+    ) -> list[Vacancy]:
+        """Преобразует JSON-ответ Remotive в список объектов Vacancy."""
         if not isinstance(data, dict):
             return []
+
         jobs = data.get("jobs")
         if not isinstance(jobs, list):
             return []
 
-        q = self.clean_text(query).lower()
-        vacancies: List[Vacancy] = []
-
+        vacancies: list[Vacancy] = []
         for idx, item in enumerate(jobs, start=1):
             if not isinstance(item, dict):
                 continue
+
             try:
                 title = self.clean_text(item.get("title"))
                 if not title:
@@ -40,27 +46,22 @@ class RemotiveParser(BaseParser):
 
                 salary_raw = self.clean_text(item.get("salary"))
                 if salary_raw:
-                    s_from, s_to, currency = self.parse_salary(salary_raw)
-                    if s_from is None and s_to is None:
-                        salary_text = "Зарплата не указана"
-                    else:
-                        salary_text = salary_raw
-                        if currency == "RUB" and "$" not in salary_raw:
-                            currency = "USD"
+                    s_from, s_to, currency = self.parse_salary(salary_raw, default_currency="USD")
+                    salary_text = salary_raw if (s_from is not None or s_to is not None) else "Зарплата не указана"
                 else:
                     s_from, s_to, currency = None, None, "USD"
                     salary_text = "Зарплата не указана"
 
                 raw_tags = item.get("tags") if isinstance(item.get("tags"), list) else []
-                skills = [self.clean_text(t) for t in raw_tags if self.clean_text(t)][:8]
+                skills = self.merge_skills(raw_tags, limit=8)
                 if not skills and item.get("category"):
                     skills = [self.clean_text(item.get("category"))]
 
-                raw_loc = self.clean_text(item.get("candidate_required_location"))
-                if raw_loc:
-                    location = raw_loc if "remote" in raw_loc.lower() else f"{raw_loc} • Remote"
-                else:
-                    location = "Worldwide • Remote"
+                location = self.format_location(
+                    item.get("candidate_required_location"),
+                    is_remote=True,
+                    remote_label="Remote",
+                )
 
                 link = str(item.get("url") or "").strip()
                 date_str = self.format_iso_date(item.get("publication_date"))
@@ -80,24 +81,24 @@ class RemotiveParser(BaseParser):
                     date=date_str,
                 )
 
-                description = self.strip_html(item.get("description")).lower()
-                if q and not (vac.matches_keyword(q) or q in description):
+                if not self.matches_query(vac, query, extra_text=str(item.get("description") or "")):
                     continue
 
                 vacancies.append(vac)
                 if len(vacancies) >= limit:
                     break
             except Exception as err:
-                print(f"[!] {self.source_name}: ошибка обработки записи #{idx}: {err}")
-                continue
+                print(f"[!] {self.source_name}: пропущена запись #{idx} ({err})")
 
         return vacancies
 
-    def parse(self, query: str = "", pages: int = 1) -> List[Vacancy]:
+    def parse(self, query: str = "", pages: int = 1) -> list[Vacancy]:
+        """Загружает удалённые вакансии с Remotive по заданному запросу."""
         self.last_error = None
         limit = max(1, min(int(pages), 10)) * 20
-        params: Dict[str, Any] = {"limit": limit}
         cleaned_query = self.clean_text(query)
+
+        params: dict[str, Any] = {"limit": limit}
         if cleaned_query:
             params["search"] = cleaned_query
 
