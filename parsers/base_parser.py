@@ -211,11 +211,12 @@ class BaseParser(ABC):
 
     @staticmethod
     def _expand_thousands(text: str) -> str:
-        """Заменяет сокращения вроде '120k' или '150к' на полные числа '120000'."""
+        """Заменяет сокращения вроде '120k', '3.5k' или '35,3k' на полные числа."""
         def multiply_by_thousand(match: re.Match[str]) -> str:
-            return str(int(match.group(1)) * 1000)
+            num_str = match.group(1).replace(",", ".")
+            return str(int(round(float(num_str) * 1000)))
 
-        return re.sub(r"(\d+)\s*[kк](?![a-zа-я0-9])", multiply_by_thousand, text)
+        return re.sub(r"(\d+(?:[.,]\d+)?)\s*[kк](?![a-zа-я0-9])", multiply_by_thousand, text)
 
     @staticmethod
     def _detect_currency(text: str, default_currency: str = "RUB") -> str:
@@ -231,6 +232,41 @@ class BaseParser(ABC):
         if re.search(r"(руб|₽|rur|rub)", text):
             return "RUB"
         return default_currency
+
+    @classmethod
+    def detect_salary_period(
+        cls,
+        salary_str: str | None = None,
+        currency: str = "RUB",
+        salary_from: int | None = None,
+        salary_to: int | None = None,
+        default_period: str = "monthly",
+    ) -> str:
+        """
+        Определяет период оплаты ('monthly', 'yearly' или 'hourly'),
+        чтобы не смешивать месячные, годовые и почасовые зарплаты в статистике.
+        """
+        text = cls.clean_text(salary_str).lower() if salary_str else ""
+        if text:
+            if re.search(r"(per\s*hour|/\s*(?:hour|hr|h)\b|\bhourly\b|в\s*час|/\s*час)", text):
+                return "hourly"
+            if re.search(r"(per\s*year|/\s*y(?:ear|r)?\b|\bannual(?:ly)?\b|\byearly\b|в\s*год|/\s*год)", text):
+                return "yearly"
+            if re.search(r"(per\s*month|/\s*m(?:onth|o)?\b|\bmonthly\b|в\s*мес|/\s*мес)", text):
+                return "monthly"
+
+        curr = (currency or "RUB").upper()
+        bounds = [val for val in (salary_from, salary_to) if val is not None and val > 0]
+        if curr in ("USD", "EUR") and bounds:
+            top = max(bounds)
+            if top >= 25000:
+                return "yearly"
+            if top <= 250 and default_period == "yearly":
+                return "hourly"
+            if top < 15000:
+                return "monthly"
+
+        return default_period
 
     @classmethod
     def parse_salary(

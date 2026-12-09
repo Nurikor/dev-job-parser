@@ -49,6 +49,18 @@ class RemoteOKParser(BaseParser):
 
                 salary_min = self.to_positive_int(item.get("salary_min"))
                 salary_max = self.to_positive_int(item.get("salary_max"))
+                # Отсекаем явные аномалии API (например, $1 или $4 000 000 в год)
+                if salary_min is not None and (salary_min < 500 or salary_min > 1_000_000):
+                    salary_min = None
+                if salary_max is not None and (salary_max < 500 or salary_max > 1_000_000):
+                    salary_max = None
+
+                salary_period = self.detect_salary_period(
+                    currency="USD",
+                    salary_from=salary_min,
+                    salary_to=salary_max,
+                    default_period="yearly",
+                )
                 salary_text = self.format_salary_text(salary_min, salary_max, "USD")
 
                 raw_tags = item.get("tags") if isinstance(item.get("tags"), list) else []
@@ -79,6 +91,7 @@ class RemoteOKParser(BaseParser):
                     link=raw_url,
                     source=self.source_name,
                     date=date_str,
+                    salary_period=salary_period,
                 )
 
                 if not self.matches_query(vac, query, extra_text=str(item.get("description") or "")):

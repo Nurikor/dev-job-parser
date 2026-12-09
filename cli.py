@@ -3,6 +3,7 @@
 from analytics import VacancyAnalyzer
 from models import CURRENCY_SYMBOLS, Vacancy
 from parsers import SOURCE_OPTIONS, run_parsers
+from rates import ExchangeRateService
 from server import run_server
 from storage import VacancyStorage
 
@@ -39,6 +40,9 @@ class ConsoleApp:
 
     def __init__(self, storage: VacancyStorage | None = None):
         self.storage = storage or VacancyStorage()
+        self.rate_service = ExchangeRateService(
+            cache_path=self.storage.json_path.parent / "exchange_rates.json"
+        )
         self.vacancies: list[Vacancy] = self.storage.load_json()
 
         if not self.vacancies:
@@ -238,15 +242,26 @@ class ConsoleApp:
         if min_salary is None:
             return
 
-        currency = input("Валюта (RUB / USD / EUR / KGS, Enter — любая): ").strip().upper() or None
+        currency = input("Валюта (RUB / USD / EUR / KGS / KZT / UZS, Enter — любая): ").strip().upper() or None
         include_raw = input("Показывать вакансии без указанной з/п? (д/н, Enter — нет): ").strip().lower()
         include_no_salary = include_raw in ("д", "да", "y", "yes")
+
+        rates_info = self.rate_service.get_rates(allow_network=True)
+        rates_map = rates_info.get("rates_to_kgs") if rates_info.get("available") else None
+        if currency is None and not rates_map:
+            print(
+                "[!] Сайт курсов валют НБКР и локальный кеш недоступны — "
+                "фильтр по минимальной зарплате для всех валют отключён. Выберите конкретную валюту."
+            )
 
         self.current_view = VacancyAnalyzer.filter_vacancies(
             self.vacancies,
             min_salary=min_salary,
             include_no_salary=include_no_salary,
             currency=currency,
+            rates_to_kgs=rates_map,
+            min_salary_currency="RUB",
+            require_rates_for_all_currencies=True,
         )
         print(f"\n[+] Найдено вакансий: {len(self.current_view)}")
         self.display_vacancies(self.current_view)
@@ -273,10 +288,20 @@ class ConsoleApp:
             return
 
         sort_by, descending = modes[choice]
+        rates_map = None
+        if sort_by == "salary":
+            rates_info = self.rate_service.get_rates(allow_network=True)
+            if rates_info.get("available"):
+                rates_map = rates_info.get("rates_to_kgs")
+                print(
+                    f"[i] Сортировка по курсу {rates_info.get('source')} "
+                    f"(дата курсов: {rates_info.get('rate_date')}, обращение: {rates_info.get('fetched_at')})."
+                )
         self.current_view = VacancyAnalyzer.sort_vacancies(
             self.current_view,
             sort_by=sort_by,
             descending=descending,
+            rates_to_kgs=rates_map,
         )
         self.display_vacancies(self.current_view)
 
@@ -291,7 +316,7 @@ class ConsoleApp:
         print(f"Удалённый формат     : {stats['remote_count']} ({stats['remote_percent']}%)")
 
         if stats["salary_by_currency"]:
-            print("\nЗарплаты по валютам:")
+            print("\nЗарплаты по валютам (в месяц):")
             for curr, info in stats["salary_by_currency"].items():
                 symbol = CURRENCY_SYMBOLS.get(curr, curr)
                 min_s = f"{info['min_salary']:,}".replace(",", " ")
@@ -300,6 +325,30 @@ class ConsoleApp:
                 print(
                     f"  {curr:<4} ({info['count']:>3} вак.): "
                     f"мин {min_s} {symbol} | ср {avg_s} {symbol} | макс {max_s} {symbol}"
+                )
+
+        if stats.get("salary_by_currency_yearly"):
+            print("\nЗарплаты по валютам (в год):")
+            for curr, info in stats["salary_by_currency_yearly"].items():
+                symbol = CURRENCY_SYMBOLS.get(curr, curr)
+                min_s = f"{info['min_salary']:,}".replace(",", " ")
+                avg_s = f"{info['avg_salary']:,}".replace(",", " ")
+                max_s = f"{info['max_salary']:,}".replace(",", " ")
+                print(
+                    f"  {curr:<4} ({info['count']:>3} вак.): "
+                    f"мин {min_s} {symbol}/год | ср {avg_s} {symbol}/год | макс {max_s} {symbol}/год"
+                )
+
+        if stats.get("salary_by_currency_hourly"):
+            print("\nЗарплаты по валютам (в час):")
+            for curr, info in stats["salary_by_currency_hourly"].items():
+                symbol = CURRENCY_SYMBOLS.get(curr, curr)
+                min_s = f"{info['min_salary']:,}".replace(",", " ")
+                avg_s = f"{info['avg_salary']:,}".replace(",", " ")
+                max_s = f"{info['max_salary']:,}".replace(",", " ")
+                print(
+                    f"  {curr:<4} ({info['count']:>3} вак.): "
+                    f"мин {min_s} {symbol}/час | ср {avg_s} {symbol}/час | макс {max_s} {symbol}/час"
                 )
 
         if stats["sources"]:
@@ -313,6 +362,15 @@ class ConsoleApp:
                 percent = round((count / stats["total"]) * 100, 1)
                 bar = "#" * int(percent // 5)
                 print(f"  {skill:<18} | {count:>3} ({percent:>5}%) {bar}")
+
+        rates_info = self.rate_service.get_rates(allow_network=False)
+        if rates_info.get("available"):
+            mode_label = "онлайн" if rates_info.get("status") == "live" else "локальный кеш"
+            print(
+                f"\nКурсы валют ({mode_label}): {rates_info.get('source')} | "
+                f"дата курсов: {rates_info.get('rate_date')} | "
+                f"обращение: {rates_info.get('fetched_at')}"
+            )
 
     def op_storage_menu(self) -> None:
         """Операция 6: сохранение, экспорт и повторная загрузка из JSON и CSV."""

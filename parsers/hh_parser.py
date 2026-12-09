@@ -1,4 +1,4 @@
-"""Парсер вакансий с площадки HeadHunter (hh.ru)."""
+"""Парсер вакансий с площадки HeadHunter (bishkek.headhunter.kg)."""
 
 import json
 from typing import Any
@@ -11,7 +11,7 @@ from parsers.base_parser import BaseParser, DEFAULT_TIMEOUT
 
 class HHParser(BaseParser):
     """
-    Парсер веб-выдачи hh.ru/search/vacancy.
+    Парсер веб-выдачи bishkek.headhunter.kg/search/vacancy.
 
     Извлекает структурированные данные из SSR-блока страницы
     (template#HH-Lux-InitialState), а при его отсутствии — из HTML-карточек.
@@ -19,7 +19,8 @@ class HHParser(BaseParser):
 
     source_key = "hh"
     source_name = "HeadHunter"
-    BASE_URL = "https://hh.ru/search/vacancy"
+    BASE_URL = "https://bishkek.headhunter.kg/search/vacancy"
+    SITE_DOMAIN = "https://bishkek.headhunter.kg"
 
     def __init__(self, timeout: int = DEFAULT_TIMEOUT):
         super().__init__(timeout=timeout)
@@ -88,11 +89,19 @@ class HHParser(BaseParser):
                 if not comp or "noCompensation" in comp:
                     salary_from, salary_to, currency = None, None, "RUB"
                     salary_text = "Зарплата не указана"
+                    salary_period = "monthly"
                 else:
                     salary_from = self.to_positive_int(comp.get("from"))
                     salary_to = self.to_positive_int(comp.get("to"))
                     currency = str(comp.get("currencyCode") or "RUB").upper()
                     salary_text = self.format_salary_text(salary_from, salary_to, currency)
+                    salary_period = self.detect_salary_period(
+                        salary_text,
+                        currency=currency,
+                        salary_from=salary_from,
+                        salary_to=salary_to,
+                        default_period="monthly",
+                    )
 
                 area = item.get("area") if isinstance(item.get("area"), dict) else {}
                 location = self.format_location(
@@ -102,7 +111,9 @@ class HHParser(BaseParser):
                 )
 
                 links = item.get("links") if isinstance(item.get("links"), dict) else {}
-                link = links.get("desktop") or (f"https://hh.ru/vacancy/{raw_id}" if item.get("vacancyId") else "")
+                link = links.get("desktop") or (
+                    f"{self.SITE_DOMAIN}/vacancy/{raw_id}" if item.get("vacancyId") else ""
+                )
 
                 pub = item.get("publicationTime") if isinstance(item.get("publicationTime"), dict) else {}
                 date_str = self.format_iso_date(pub.get("$") or item.get("creationTime"))
@@ -121,6 +132,7 @@ class HHParser(BaseParser):
                         link=link,
                         source=self.source_name,
                         date=date_str,
+                        salary_period=salary_period,
                     )
                 )
             except Exception as err:
@@ -151,6 +163,13 @@ class HHParser(BaseParser):
                 salary_elem = card.select_one("[data-qa='vacancy-serp__vacancy-compensation']")
                 salary_raw = self.clean_text(salary_elem.get_text()) if salary_elem else "Зарплата не указана"
                 s_from, s_to, currency = self.parse_salary(salary_raw)
+                salary_period = self.detect_salary_period(
+                    salary_raw,
+                    currency=currency,
+                    salary_from=s_from,
+                    salary_to=s_to,
+                    default_period="monthly",
+                )
 
                 loc_elem = card.select_one("[data-qa='vacancy-serp__vacancy-address']")
                 location = self.clean_text(loc_elem.get_text()) if loc_elem else "Не указано"
@@ -169,6 +188,7 @@ class HHParser(BaseParser):
                         link=link,
                         source=self.source_name,
                         date="",
+                        salary_period=salary_period,
                     )
                 )
             except Exception as err:
@@ -194,7 +214,20 @@ class HHParser(BaseParser):
             except (json.JSONDecodeError, TypeError, AttributeError):
                 pass
 
-        return self._parse_html_cards(soup)
+        fallback_items = self._parse_html_cards(soup)
+        if not fallback_items:
+            h1_texts = " ".join(h.get_text(" ", strip=True).lower() for h in soup.find_all("h1"))
+            if "vpn" in h1_texts:
+                self.last_error = (
+                    f"{self.source_name}: сайт ограничил выдачу из-за активного VPN "
+                    "(проверьте сетевое подключение или региональный домен headhunter.kg)"
+                )
+            else:
+                self.last_error = (
+                    f"{self.source_name}: карточки вакансий не найдены "
+                    "(возможно, изменилась HTML-структура страницы)"
+                )
+        return fallback_items
 
     def parse(self, query: str = "", pages: int = 1) -> list[Vacancy]:
         """Загружает и парсит заданное число страниц выдачи hh.ru."""

@@ -34,8 +34,23 @@ class TestBaseAndSalaryParser(unittest.TestCase):
         self.assertEqual(BaseParser.parse_salary("до 300 000 ₽"), (None, 300000, "RUB"))
         self.assertEqual(BaseParser.parse_salary("$2 000 - $3 500"), (2000, 3500, "USD"))
         self.assertEqual(BaseParser.parse_salary("$120k - $150k"), (120000, 150000, "USD"))
+        self.assertEqual(BaseParser.parse_salary("$3.5k–$5k/month"), (3500, 5000, "USD"))
+        self.assertEqual(BaseParser.parse_salary("$35,3k - $52k"), (35300, 52000, "USD"))
         self.assertEqual(BaseParser.parse_salary("от 120 000 сом"), (120000, None, "KGS"))
         self.assertEqual(BaseParser.parse_salary("Зарплата не указана"), (None, None, "RUB"))
+
+    def test_salary_period_detection(self):
+        """Определение месячного, годового и почасового периода зарплаты по маркерам и порядку суммы."""
+        self.assertEqual(BaseParser.detect_salary_period("$50-$75 /hour", "USD", 50, 75), "hourly")
+        self.assertEqual(BaseParser.detect_salary_period("$14 - $20/hour", "USD", 14, 20), "hourly")
+        self.assertEqual(BaseParser.detect_salary_period("от 1 500 ₽ в час", "RUB", 1500, None), "hourly")
+        self.assertEqual(BaseParser.detect_salary_period("$90k - $120k per year", "USD", 90000, 120000), "yearly")
+        self.assertEqual(BaseParser.detect_salary_period("$3 000 per month", "USD", 3000, None), "monthly")
+        self.assertEqual(BaseParser.detect_salary_period("от 200 000 ₽", "RUB", 200000, None), "monthly")
+        self.assertEqual(BaseParser.detect_salary_period("$110 000", "USD", 110000, None), "yearly")
+        self.assertEqual(BaseParser.detect_salary_period("$4 000", "USD", 4000, None), "monthly")
+        self.assertEqual(BaseParser.detect_salary_period("$45", "USD", 45, None, default_period="yearly"), "hourly")
+        self.assertEqual(BaseParser.detect_salary_period("от 100 $", "USD", 100, None, default_period="monthly"), "monthly")
 
 
 class TestHtmlParsers(unittest.TestCase):
@@ -92,13 +107,23 @@ class TestHtmlParsers(unittest.TestCase):
         self.assertEqual(second.salary_to, 220000)
 
     def test_scenario_3_habr_broken_html_and_network_error(self):
-        """Сценарий 3: пустой/битый HTML и сетевой сбой безопасно возвращают пустой список."""
+        """Сценарий 3: пустой/битый/изменённый HTML и сетевой сбой безопасно обрабатываются."""
         parser = HabrParser()
         self.assertEqual(parser.parse_html(""), [])
-        self.assertEqual(parser.parse_html("<html><body><div>пусто</div></body></html>"), [])
+        self.assertEqual(parser.parse_html("<html><body><div>новая вёрстка без карточек</div></body></html>"), [])
+        self.assertIsNotNone(parser.last_error)
 
         with patch.object(parser, "fetch_html", return_value=None):
             self.assertEqual(parser.parse(query="Python", pages=2), [])
+
+    def test_scenario_3_hh_changed_html_and_vpn_notice(self):
+        """Сценарий 3: при изменённой HTML-структуре или VPN-странице HH фиксирует ошибку без падения."""
+        parser = HHParser()
+        self.assertEqual(parser.parse_html("<html><body><h1>Новая верстка</h1></body></html>"), [])
+        self.assertIsNotNone(parser.last_error)
+
+        self.assertEqual(parser.parse_html("<html><body><h1>VPN мешает работе сайта</h1></body></html>"), [])
+        self.assertIn("VPN", parser.last_error or "")
 
     def test_scenario_1_hh_ssr_and_html_fallback(self):
         """Сценарий 1: парсинг HeadHunter (SSR-состояние и резервные HTML-карточки)."""
@@ -220,6 +245,21 @@ class TestApiParsersAndRegistry(unittest.TestCase):
         ], query="Python")
         self.assertEqual(len(rok_items), 1)
         self.assertEqual(rok_items[0].source, "RemoteOK")
+        self.assertEqual(rok_items[0].salary_period, "yearly")
+
+        # Аномальные значения RemoteOK ($1 и $4 000 000) должны отбрасываться
+        rok_anomaly = rok.parse_api_response([
+            {
+                "id": "8802",
+                "position": "Python Dev",
+                "company": "TestCo",
+                "salary_min": 1,
+                "salary_max": 4000000,
+                "tags": ["python"],
+            }
+        ], query="Python")
+        self.assertEqual(len(rok_anomaly), 1)
+        self.assertFalse(rok_anomaly[0].has_salary)
 
         rem = RemotiveParser()
         rem_items = rem.parse_api_response({
@@ -260,6 +300,20 @@ class TestApiParsersAndRegistry(unittest.TestCase):
         items, errors = run_parsers(source="unknown_site", query="Python")
         self.assertEqual(items, [])
         self.assertEqual(len(errors), 1)
+
+    def test_scenario_3_run_parsers_isolates_site_failures(self):
+        """Сценарий 3: недоступность части сайтов не прерывает сбор с остальных площадок."""
+        import requests
+
+        with patch.object(HabrParser, "parse", side_effect=requests.exceptions.Timeout("timeout")):
+            with patch.object(HHParser, "parse", return_value=[]):
+                with patch.object(DevKGParser, "parse", side_effect=requests.exceptions.ConnectionError("down")):
+                    with patch.object(RemoteOKParser, "parse", return_value=[]):
+                        with patch.object(RemotiveParser, "parse", return_value=[]):
+                            with patch.object(ArbeitnowParser, "parse", return_value=[]):
+                                items, errors = run_parsers(source="all", query="Python", pages=1)
+        self.assertEqual(items, [])
+        self.assertEqual(len(errors), 2)
 
 
 if __name__ == "__main__":

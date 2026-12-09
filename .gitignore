@@ -9,3 +9,5 @@ __pycache__/
 GEMINI.md
 .agents
 data/*
+!data/sample_page.html
+!data/professions.json

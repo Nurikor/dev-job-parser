@@ -60,6 +60,13 @@ class LocalHTMLParser(BaseParser):
                 salary_elem = card.select_one(".basic-salary, .vacancy-card__salary, .salary-badge")
                 salary_raw = self.clean_text(salary_elem.get_text()) if salary_elem else "Зарплата не указана"
                 salary_from, salary_to, currency = self.parse_salary(salary_raw)
+                salary_period = self.detect_salary_period(
+                    salary_raw,
+                    currency=currency,
+                    salary_from=salary_from,
+                    salary_to=salary_to,
+                    default_period="monthly",
+                )
 
                 # Читаем навыки только из блока навыков (без захвата компании)
                 skill_elems = card.select(".vacancy-card__skills a, .skill-chip, span[class*='skill']")
@@ -93,6 +100,7 @@ class LocalHTMLParser(BaseParser):
                     link=link,
                     source=self.source_name,
                     date=date_str,
+                    salary_period=salary_period,
                 )
 
                 if self.matches_query(vac, query):

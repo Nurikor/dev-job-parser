@@ -27,6 +27,10 @@ CURRENCY_ALIASES = {
     "BYR": "BYN",
     "UAH": "UAH",
     "₴": "UAH",
+    "UZS": "UZS",
+    "СУМ": "UZS",
+    "GEL": "GEL",
+    "ЛАРИ": "GEL",
 }
 
 # Символы валют для красивого вывода зарплаты
@@ -38,6 +42,33 @@ CURRENCY_SYMBOLS = {
     "KZT": "₸",
     "BYN": "Br",
     "UAH": "₴",
+    "UZS": "сум",
+    "GEL": "₾",
+}
+
+# Нормализация периода выплаты зарплаты (месячная, годовая или почасовая)
+SALARY_PERIOD_ALIASES = {
+    "monthly": "monthly",
+    "month": "monthly",
+    "mo": "monthly",
+    "мес": "monthly",
+    "мес.": "monthly",
+    "месяц": "monthly",
+    "в месяц": "monthly",
+    "yearly": "yearly",
+    "year": "yearly",
+    "yr": "yearly",
+    "annual": "yearly",
+    "год": "yearly",
+    "в год": "yearly",
+    "годовая": "yearly",
+    "hourly": "hourly",
+    "hour": "hourly",
+    "hr": "hourly",
+    "h": "hourly",
+    "час": "hourly",
+    "в час": "hourly",
+    "почасовая": "hourly",
 }
 
 
@@ -73,6 +104,7 @@ class Vacancy:
         link: str = "",
         source: str = "Не указан",
         date: str = "",
+        salary_period: str = "monthly",
     ):
         # Внутренние (инкапсулированные) атрибуты зарплаты
         self._salary_from: int | None = None
@@ -91,6 +123,7 @@ class Vacancy:
         self.salary_from = salary_from
         self.salary_to = salary_to
         self.currency = currency
+        self.salary_period = salary_period
         self.skills = skills if skills is not None else []
         self.source = source
 
@@ -156,6 +189,24 @@ class Vacancy:
             self._currency = CURRENCY_ALIASES.get(code, code)
 
     @property
+    def salary_period(self) -> str:
+        """Возвращает период выплаты зарплаты ('monthly', 'yearly' или 'hourly')."""
+        return self._salary_period
+
+    @salary_period.setter
+    def salary_period(self, value: str | None) -> None:
+        raw = clean_text(value).lower()
+        if not raw:
+            self._salary_period = "monthly"
+            return
+        normalized = SALARY_PERIOD_ALIASES.get(raw)
+        if normalized is None:
+            raise ValueError(
+                f"Некорректный период зарплаты: {value!r}. Допустимы 'monthly', 'yearly' или 'hourly'."
+            )
+        self._salary_period = normalized
+
+    @property
     def skills(self) -> list[str]:
         # Возвращаем копию списка, чтобы защитить внутреннее состояние объекта
         return list(self._skills)
@@ -218,16 +269,22 @@ class Vacancy:
             return "Зарплата не указана"
 
         symbol = CURRENCY_SYMBOLS.get(self._currency, self._currency)
+        if self._salary_period == "yearly":
+            period_suffix = " / год"
+        elif self._salary_period == "hourly":
+            period_suffix = " / час"
+        else:
+            period_suffix = ""
 
         if self._salary_from is not None and self._salary_to is not None:
             if self._salary_from == self._salary_to:
-                return f"{self._salary_from:,} {symbol}".replace(",", " ")
-            return f"{self._salary_from:,} – {self._salary_to:,} {symbol}".replace(",", " ")
+                return f"{self._salary_from:,} {symbol}{period_suffix}".replace(",", " ")
+            return f"{self._salary_from:,} – {self._salary_to:,} {symbol}{period_suffix}".replace(",", " ")
 
         if self._salary_from is not None:
-            return f"от {self._salary_from:,} {symbol}".replace(",", " ")
+            return f"от {self._salary_from:,} {symbol}{period_suffix}".replace(",", " ")
 
-        return f"до {self._salary_to:,} {symbol}".replace(",", " ")
+        return f"до {self._salary_to:,} {symbol}{period_suffix}".replace(",", " ")
 
     def matches_keyword(self, query: str) -> bool:
         """Проверяет, встречается ли ключевое слово в полях вакансии или её навыках."""
@@ -269,6 +326,7 @@ class Vacancy:
             "salary_from": self._salary_from,
             "salary_to": self._salary_to,
             "currency": self._currency,
+            "salary_period": self._salary_period,
             "salary_text": self.salary_text,
             "salary_formatted": self.formatted_salary,
             "average_salary": self.average_salary,
@@ -298,6 +356,7 @@ class Vacancy:
             link=data.get("link", ""),
             source=source,
             date=data.get("date", ""),
+            salary_period=data.get("salary_period", "monthly"),
         )
 
     def __repr__(self) -> str:

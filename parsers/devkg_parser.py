@@ -58,6 +58,14 @@ class DevKGParser(BaseParser):
                 else:
                     salary_text = self.format_salary_text(s_from, s_to, currency)
 
+                salary_period = self.detect_salary_period(
+                    salary_text,
+                    currency=currency,
+                    salary_from=s_from,
+                    salary_to=s_to,
+                    default_period="monthly",
+                )
+
                 city = self.clean_text(item.get("city")) or "Бишкек"
                 work_type = str(item.get("type") or "").upper()
                 if work_type == "REMOTE":
@@ -101,6 +109,7 @@ class DevKGParser(BaseParser):
                     link=link,
                     source=self.source_name,
                     date=date_str,
+                    salary_period=salary_period,
                 )
 
                 extra_text = " ".join([

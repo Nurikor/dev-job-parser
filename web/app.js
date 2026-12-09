@@ -9,7 +9,12 @@ const CURRENCY_SYMBOLS = {
     EUR: "€",
     KGS: "с",
     KZT: "₸",
+    UZS: "сум",
+    BYN: "Br",
+    UAH: "₴",
+    GEL: "₾",
 };
+const HOURS_PER_MONTH = 160;
 
 const SVG_ICONS = {
     edit: `<svg class="icon icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`,
@@ -25,6 +30,14 @@ const state = {
     selectedSkill: null,
     serverAvailable: false,
     staticFallbackLoaded: false,
+    exchangeRates: {
+        available: false,
+        status: "unavailable",
+        source: "НБКР",
+        rate_date: "",
+        fetched_at: "",
+        rates_to_kgs: {},
+    },
 };
 
 // Ссылки на элементы DOM
@@ -47,7 +60,7 @@ function cacheElements() {
         "professionsBar", "professionAddForm", "newProfessionInput", "addProfessionBtn",
         "statTotalCount", "statAvgLabel", "statAvgSalary", "statMaxLabel", "statMaxSalary", "statRemotePercent",
         "skillsChart", "sourcesChart",
-        "searchQuery", "sourceFilterSelect", "currencySelect",
+        "searchQuery", "sourceFilterSelect", "currencySelect", "ratesBadge",
         "minSalaryRange", "minSalaryInput", "minSalaryValue", "salaryInputError",
         "includeNoSalaryCheck", "quickSkillsContainer",
         "sortSelect", "resetFiltersBtn", "emptyResetBtn",
@@ -120,6 +133,18 @@ async function loadStaticFallback() {
     } catch (_err) {
         // Оставляем DEFAULT_PROFESSIONS
     }
+
+    try {
+        const ratesRes = await fetch("../data/exchange_rates.json", { cache: "no-store" });
+        if (ratesRes.ok) {
+            const rawRates = await ratesRes.json();
+            if (rawRates && rawRates.rates_to_kgs && Object.keys(rawRates.rates_to_kgs).length > 1) {
+                state.exchangeRates = { ...rawRates, available: true, status: "cached" };
+            }
+        }
+    } catch (_err) {
+        // Локальный кеш курсов недоступен — мультивалютный фильтр по мин. з/п отключится автоматически
+    }
 }
 
 async function bootstrap() {
@@ -141,6 +166,18 @@ async function bootstrap() {
                     }
                     if (vacData.last_updated) {
                         el.lastUpdatedBadge.textContent = `Обновлено: ${vacData.last_updated}`;
+                    }
+                    if (vacData.exchange_rates) {
+                        state.exchangeRates = vacData.exchange_rates;
+                    } else {
+                        try {
+                            const ratesRes = await fetch("/api/rates", { cache: "no-store" });
+                            if (ratesRes.ok) {
+                                state.exchangeRates = await ratesRes.json();
+                            }
+                        } catch (_rateErr) {
+                            // Если /api/rates недоступен, оставляем exchangeRates.available = false
+                        }
                     }
                 }
             }
@@ -208,6 +245,9 @@ async function reloadFromServer() {
         state.allVacancies = Array.isArray(data.vacancies) ? data.vacancies : [];
         if (data.last_updated) {
             el.lastUpdatedBadge.textContent = `Обновлено: ${data.last_updated}`;
+        }
+        if (data.exchange_rates) {
+            state.exchangeRates = data.exchange_rates;
         }
         refreshDashboard();
         setParseStatus(`База обновлена с диска: ${state.allVacancies.length} вакансий.`, "accent");
@@ -412,6 +452,9 @@ async function runParse() {
         if (data.last_updated) {
             el.lastUpdatedBadge.textContent = `Обновлено: ${data.last_updated}`;
         }
+        if (data.exchange_rates) {
+            state.exchangeRates = data.exchange_rates;
+        }
         refreshDashboard();
 
         if (Array.isArray(data.errors) && data.errors.length > 0 && data.fetched === 0) {
@@ -473,14 +516,99 @@ function getCurrencySymbol(currencyCode) {
     return CURRENCY_SYMBOLS[currencyCode] || currencyCode || "₽";
 }
 
+function hasExchangeRates() {
+    const er = state.exchangeRates;
+    return Boolean(er && er.available && er.rates_to_kgs && Object.keys(er.rates_to_kgs).length > 1);
+}
+
+function getMonthlySalary(vac, preferUpper) {
+    const hasSal = vac.salary_from !== null || vac.salary_to !== null;
+    if (!hasSal) {
+        return null;
+    }
+    let val = preferUpper
+        ? (vac.salary_to !== null ? vac.salary_to : vac.salary_from)
+        : vac.average_salary;
+    if (val === null || val === undefined) {
+        return null;
+    }
+    if (vac.salary_period === "yearly") {
+        return val / 12;
+    }
+    if (vac.salary_period === "hourly") {
+        return val * HOURS_PER_MONTH;
+    }
+    return val;
+}
+
+function convertToKgs(amount, currency) {
+    if (amount === null || amount === undefined || !hasExchangeRates()) {
+        return null;
+    }
+    const rate = state.exchangeRates.rates_to_kgs[(currency || "RUB").toUpperCase()];
+    return rate && rate > 0 ? amount * rate : null;
+}
+
+function convertCurrency(amount, fromCurr, toCurr) {
+    if (amount === null || amount === undefined) {
+        return null;
+    }
+    const src = (fromCurr || "RUB").toUpperCase();
+    const dst = (toCurr || "RUB").toUpperCase();
+    if (src === dst) {
+        return amount;
+    }
+    if (!hasExchangeRates()) {
+        return null;
+    }
+    const srcRate = state.exchangeRates.rates_to_kgs[src];
+    const dstRate = state.exchangeRates.rates_to_kgs[dst];
+    if (!srcRate || !dstRate || srcRate <= 0 || dstRate <= 0) {
+        return null;
+    }
+    return (amount * srcRate) / dstRate;
+}
+
+function updateRatesUI() {
+    const selectedCurr = getActiveCurrency();
+    const available = hasExchangeRates();
+    const er = state.exchangeRates || {};
+
+    if (available) {
+        const modeText = er.status === "live" ? "онлайн" : "локальный кеш";
+        const datePart = er.rate_date ? ` от ${er.rate_date}` : "";
+        const fetchPart = er.fetched_at ? ` (обращение: ${er.fetched_at})` : "";
+        el.ratesBadge.textContent = `Курсы НБКР${datePart} [${modeText}]${fetchPart}`;
+        el.ratesBadge.className = "parse-status status-accent";
+    } else {
+        el.ratesBadge.textContent = selectedCurr === "ALL"
+            ? "Сайт курсов НБКР недоступен: фильтр по мин. з/п для «Все валюты» отключён."
+            : "Курсы НБКР недоступны: фильтрация выполняется только в выбранной валюте.";
+        el.ratesBadge.className = "parse-status status-error";
+    }
+
+    const disableCrossCurrencyFilter = selectedCurr === "ALL" && !available;
+    el.minSalaryRange.disabled = disableCrossCurrencyFilter;
+    el.minSalaryInput.disabled = disableCrossCurrencyFilter;
+}
+
 function updateSalaryRangeUI() {
+    updateRatesUI();
     const currency = getActiveCurrency();
     const symbol = getCurrencySymbol(currency);
+
+    if (currency === "ALL" && !hasExchangeRates()) {
+        el.minSalaryValue.textContent = "Отключён (нет курсов)";
+        return;
+    }
 
     // Для USD/EUR шаг слайдера меньше, чтобы удобно выбирать вилку
     if (currency === "USD" || currency === "EUR") {
         el.minSalaryRange.max = "200000";
         el.minSalaryRange.step = "500";
+    } else if (currency === "UZS") {
+        el.minSalaryRange.max = "50000000";
+        el.minSalaryRange.step = "500000";
     } else {
         el.minSalaryRange.max = "450000";
         el.minSalaryRange.step = "10000";
@@ -501,9 +629,11 @@ function updateMetrics() {
     const total = state.allVacancies.length;
     el.statTotalCount.textContent = String(total);
 
-    // Определяем валюту для карточек з/п: выбранную фильтром или RUB (иначе первую доступную)
+    // Разделяем месячные, годовые и почасовые зарплаты, чтобы не смешивать их на карточках KPI
     const selectedCurr = getActiveCurrency();
-    const byCurrency = {};
+    const monthlyByCurr = {};
+    const yearlyByCurr = {};
+    const hourlyByCurr = {};
     let remoteCount = 0;
 
     for (const vac of state.allVacancies) {
@@ -513,25 +643,57 @@ function updateMetrics() {
         }
         if (vac.average_salary !== null && vac.average_salary !== undefined) {
             const curr = vac.currency || "RUB";
-            if (!byCurrency[curr]) {
-                byCurrency[curr] = [];
+            let bucket = monthlyByCurr;
+            if (vac.salary_period === "yearly") {
+                bucket = yearlyByCurr;
+            } else if (vac.salary_period === "hourly") {
+                bucket = hourlyByCurr;
             }
-            byCurrency[curr].push(vac.average_salary);
+            if (!bucket[curr]) {
+                bucket[curr] = [];
+            }
+            bucket[curr].push(vac.average_salary);
         }
     }
 
     let displayCurr = selectedCurr !== "ALL" ? selectedCurr : "RUB";
-    if (selectedCurr === "ALL" && !byCurrency["RUB"]) {
-        const keys = Object.keys(byCurrency);
-        if (keys.length > 0) {
-            displayCurr = keys[0];
+    let displayPeriod = "monthly";
+
+    if (selectedCurr === "ALL") {
+        if (!monthlyByCurr["RUB"]) {
+            const monthlyKeys = Object.keys(monthlyByCurr);
+            const yearlyKeys = Object.keys(yearlyByCurr);
+            const hourlyKeys = Object.keys(hourlyByCurr);
+            if (monthlyKeys.length > 0) {
+                displayCurr = monthlyKeys[0];
+            } else if (yearlyKeys.length > 0) {
+                displayCurr = yearlyKeys[0];
+                displayPeriod = "yearly";
+            } else if (hourlyKeys.length > 0) {
+                displayCurr = hourlyKeys[0];
+                displayPeriod = "hourly";
+            }
+        }
+    } else if (!monthlyByCurr[displayCurr]) {
+        if (yearlyByCurr[displayCurr]) {
+            displayPeriod = "yearly";
+        } else if (hourlyByCurr[displayCurr]) {
+            displayPeriod = "hourly";
         }
     }
 
-    const salaries = byCurrency[displayCurr] || [];
+    let salaries = monthlyByCurr[displayCurr] || [];
+    let periodTag = "мес.";
+    if (displayPeriod === "yearly") {
+        salaries = yearlyByCurr[displayCurr] || [];
+        periodTag = "год";
+    } else if (displayPeriod === "hourly") {
+        salaries = hourlyByCurr[displayCurr] || [];
+        periodTag = "час";
+    }
     const symbol = getCurrencySymbol(displayCurr);
-    el.statAvgLabel.textContent = `Средняя з/п (${displayCurr})`;
-    el.statMaxLabel.textContent = `Максимум (${displayCurr})`;
+    el.statAvgLabel.textContent = `Средняя з/п (${displayCurr} / ${periodTag})`;
+    el.statMaxLabel.textContent = `Максимум (${displayCurr} / ${periodTag})`;
 
     if (salaries.length > 0) {
         let sum = 0;
@@ -706,16 +868,27 @@ function applyFiltersAndRender() {
             }
         }
 
+        const applySalaryFilter = !(selectedCurrency === "ALL" && !hasExchangeRates()) && minSalary > 0;
         const hasSalary = vac.salary_from !== null || vac.salary_to !== null;
-        if (!hasSalary) {
-            if (!includeNoSalary) {
-                continue;
+        if (applySalaryFilter) {
+            if (!hasSalary) {
+                if (!includeNoSalary) {
+                    continue;
+                }
+            } else if (selectedCurrency === "ALL" && hasExchangeRates()) {
+                const monthlyUpper = getMonthlySalary(vac, true);
+                const inRub = convertCurrency(monthlyUpper, vac.currency, "RUB");
+                if (inRub !== null && inRub < minSalary) {
+                    continue;
+                }
+            } else {
+                const candidate = vac.salary_to !== null ? vac.salary_to : vac.salary_from;
+                if (candidate < minSalary) {
+                    continue;
+                }
             }
-        } else {
-            const candidate = vac.salary_to !== null ? vac.salary_to : vac.salary_from;
-            if (candidate < minSalary) {
-                continue;
-            }
+        } else if (!hasSalary && !includeNoSalary) {
+            continue;
         }
 
         result.push(vac);
@@ -727,15 +900,25 @@ function applyFiltersAndRender() {
 }
 
 function compareVacancies(a, b, sortMode) {
-    if (sortMode === "salary_desc") {
-        const aSal = a.average_salary !== null ? a.average_salary : -Infinity;
-        const bSal = b.average_salary !== null ? b.average_salary : -Infinity;
-        return bSal - aSal;
-    }
-    if (sortMode === "salary_asc") {
-        const aSal = a.average_salary !== null ? a.average_salary : Infinity;
-        const bSal = b.average_salary !== null ? b.average_salary : Infinity;
-        return aSal - bSal;
+    if (sortMode === "salary_desc" || sortMode === "salary_asc") {
+        const useRates = hasExchangeRates();
+        const getSortVal = (vac, fallback) => {
+            if (vac.average_salary === null || vac.average_salary === undefined) {
+                return fallback;
+            }
+            if (useRates) {
+                const monthlyVal = getMonthlySalary(vac, false);
+                const kgsVal = convertToKgs(monthlyVal, vac.currency);
+                if (kgsVal !== null) {
+                    return kgsVal;
+                }
+            }
+            return vac.average_salary;
+        };
+        if (sortMode === "salary_desc") {
+            return getSortVal(b, -Infinity) - getSortVal(a, -Infinity);
+        }
+        return getSortVal(a, Infinity) - getSortVal(b, Infinity);
     }
     if (sortMode === "title_asc") {
         return (a.title || "").localeCompare(b.title || "", "ru");
@@ -845,11 +1028,22 @@ function exportFilteredCsv() {
 
     const headers = [
         "ID", "Название вакансии", "Компания", "Зарплата от", "Зарплата до",
-        "Валюта", "Отображение зарплаты", "Стек навыков", "Город / Формат", "Источник", "Ссылка",
+        "Валюта", "Период зарплаты", "Отображение зарплаты", "Стек навыков", "Город / Формат", "Источник", "Ссылка",
     ];
     const lines = [headers.join(";")];
 
     for (const v of state.filteredVacancies) {
+        const hasSalary = v.salary_from !== null || v.salary_to !== null;
+        let periodLabel = "";
+        if (hasSalary) {
+            if (v.salary_period === "yearly") {
+                periodLabel = "год";
+            } else if (v.salary_period === "hourly") {
+                periodLabel = "час";
+            } else {
+                periodLabel = "мес.";
+            }
+        }
         const row = [
             `"${escapeCsv(v.id)}"`,
             `"${escapeCsv(v.title)}"`,
@@ -857,6 +1051,7 @@ function exportFilteredCsv() {
             v.salary_from !== null ? v.salary_from : "",
             v.salary_to !== null ? v.salary_to : "",
             `"${escapeCsv(v.currency || "RUB")}"`,
+            `"${escapeCsv(periodLabel)}"`,
             `"${escapeCsv(v.salary_formatted)}"`,
             `"${escapeCsv((v.skills || []).join(", "))}"`,
             `"${escapeCsv(v.location)}"`,

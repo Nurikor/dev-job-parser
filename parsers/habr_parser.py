@@ -71,6 +71,12 @@ class HabrParser(BaseParser):
         cards = soup.select(".vacancy-card, article[class*='vacancy-card']")
         if not cards:
             cards = soup.find_all("article")
+        if not cards:
+            self.last_error = (
+                f"{self.source_name}: карточки вакансий не найдены "
+                "(возможно, изменилась HTML-структура страницы)"
+            )
+            return []
 
         vacancies: list[Vacancy] = []
         for idx, card in enumerate(cards, start=1):
@@ -100,9 +106,17 @@ class HabrParser(BaseParser):
                 if salary_elem:
                     salary_raw = self.clean_text(salary_elem.get_text())
                     salary_from, salary_to, currency = self.parse_salary(salary_raw)
+                    salary_period = self.detect_salary_period(
+                        salary_raw,
+                        currency=currency,
+                        salary_from=salary_from,
+                        salary_to=salary_to,
+                        default_period="monthly",
+                    )
                 else:
                     salary_raw = "Зарплата не указана"
                     salary_from, salary_to, currency = None, None, "RUB"
+                    salary_period = "monthly"
 
                 # Ищем навыки строго внутри блока .vacancy-card__skills (не захватывая компанию и рейтинг)
                 skill_elems = card.select(".vacancy-card__skills a, .vacancy-card__skills span, span[class*='skill']")
@@ -130,6 +144,7 @@ class HabrParser(BaseParser):
                         link=link,
                         source=self.source_name,
                         date=date_str,
+                        salary_period=salary_period,
                     )
                 )
             except Exception as err:

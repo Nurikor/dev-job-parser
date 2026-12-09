@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,6 +27,7 @@ CSV_HEADERS = [
     "Зарплата от",
     "Зарплата до",
     "Валюта",
+    "Период зарплаты",
     "Средняя зарплата",
     "Отображение зарплаты",
     "Стек навыков",
@@ -34,6 +36,12 @@ CSV_HEADERS = [
     "Ссылка",
     "Дата публикации",
 ]
+
+# Организационно-правовые формы, игнорируемые при кросс-сайтовом сравнении компаний
+COMPANY_LEGAL_RE = re.compile(
+    r"\b(?:ооо|зао|оао|пао|ао|осоо|ип|inc|llc|ltd|gmbh|corp|co)\b",
+    re.IGNORECASE,
+)
 
 
 class VacancyStorage:
@@ -72,6 +80,29 @@ class VacancyStorage:
         return urlunsplit((scheme, netloc, path, parts.query, ""))
 
     @classmethod
+    def _normalize_entity(cls, text: str, strip_legal: bool = False) -> str:
+        """Нормализует название должности или компании для кросс-сайтовой дедупликации."""
+        cleaned = clean_text(text).lower().replace("ё", "е")
+        if strip_legal:
+            cleaned = COMPANY_LEGAL_RE.sub(" ", cleaned)
+        cleaned = re.sub(r"[^a-zа-я0-9+#]+", " ", cleaned)
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    @classmethod
+    def content_signature(cls, vacancy: Vacancy) -> str:
+        """
+        Формирует кросс-сайтовый ключ дубликата по нормализованной паре (должность + компания).
+        Позволяет находить одну и ту же вакансию, размещённую на разных сайтах с разными URL.
+        """
+        title_norm = cls._normalize_entity(vacancy.title)
+        company_norm = cls._normalize_entity(vacancy.company, strip_legal=True)
+        if not title_norm or title_norm == "без названия":
+            return ""
+        if not company_norm or company_norm == "компания не указана":
+            return ""
+        return f"sig:{title_norm}|{company_norm}"
+
+    @classmethod
     def vacancy_key(cls, vacancy: Vacancy) -> str:
         """Формирует уникальный ключ вакансии (в приоритете — нормализованный URL)."""
         norm_url = cls.normalize_url(vacancy.link)
@@ -87,19 +118,36 @@ class VacancyStorage:
         existing: list[Vacancy],
         incoming: list[Vacancy],
     ) -> tuple[list[Vacancy], int]:
-        """Объединяет старые и новые вакансии без дубликатов. Возвращает (итог, добавлено)."""
+        """
+        Объединяет старые и новые вакансии без дубликатов за O(n + m).
+        Двухэтапная проверка:
+        1) по нормализованному URL (или source+id при отсутствии ссылки);
+        2) по кросс-сайтовой сигнатуре (нормализованные должность + компания).
+        Возвращает (итоговый список, количество добавленных).
+        """
         merged = list(existing)
         seen_keys: set[str] = set()
+        seen_signatures: set[str] = set()
         for vac in merged:
             seen_keys.add(cls.vacancy_key(vac))
+            sig = cls.content_signature(vac)
+            if sig:
+                seen_signatures.add(sig)
 
         added_count = 0
         for vac in incoming:
             key = cls.vacancy_key(vac)
-            if key not in seen_keys:
-                merged.append(vac)
-                seen_keys.add(key)
-                added_count += 1
+            sig = cls.content_signature(vac)
+            if key in seen_keys:
+                continue
+            if sig and sig in seen_signatures:
+                continue
+
+            merged.append(vac)
+            seen_keys.add(key)
+            if sig:
+                seen_signatures.add(sig)
+            added_count += 1
 
         return merged, added_count
 
@@ -163,6 +211,12 @@ class VacancyStorage:
                 writer.writerow(CSV_HEADERS)
                 for vac in vacancies:
                     avg_text = int(vac.average_salary) if vac.average_salary is not None else ""
+                    if vac.salary_period == "yearly":
+                        period_label = "год"
+                    elif vac.salary_period == "hourly":
+                        period_label = "час"
+                    else:
+                        period_label = "мес."
                     writer.writerow([
                         vac.id,
                         vac.title,
@@ -170,6 +224,7 @@ class VacancyStorage:
                         vac.salary_from if vac.salary_from is not None else "",
                         vac.salary_to if vac.salary_to is not None else "",
                         vac.currency,
+                        period_label if vac.has_salary else "",
                         avg_text,
                         vac.formatted_salary,
                         ", ".join(vac.skills),
@@ -205,6 +260,7 @@ class VacancyStorage:
                             salary_from=row.get("Зарплата от") or None,
                             salary_to=row.get("Зарплата до") or None,
                             currency=row.get("Валюта") or "RUB",
+                            salary_period=row.get("Период зарплаты") or "monthly",
                             salary_text=row.get("Отображение зарплаты") or "Зарплата не указана",
                             skills=row.get("Стек навыков", ""),
                             location=row.get("Город / Формат") or "Не указано",

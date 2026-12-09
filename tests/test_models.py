@@ -87,6 +87,41 @@ class TestVacancyModel(unittest.TestCase):
         self.assertEqual(restored.id, self.vac.id)
         self.assertEqual(restored.source, "Habr Career")
         self.assertEqual(restored.average_salary, self.vac.average_salary)
+        self.assertEqual(restored.salary_period, "monthly")
+
+    def test_salary_period_validation_and_formatting(self):
+        """Проверка периода оплаты (monthly/yearly), валидации и форматирования '/ год'."""
+        yearly_vac = Vacancy(
+            id_="77",
+            title="Remote Engineer",
+            company="GlobalCo",
+            salary_from=90000,
+            salary_to=130000,
+            currency="USD",
+            source="RemoteOK",
+            salary_period="год",
+        )
+        self.assertEqual(yearly_vac.salary_period, "yearly")
+        self.assertIn("/ год", yearly_vac.formatted_salary)
+        restored = Vacancy.from_dict(yearly_vac.to_dict())
+        self.assertEqual(restored.salary_period, "yearly")
+
+        hourly_vac = Vacancy(
+            id_="79",
+            title="Remote Mentor",
+            company="IAPWE",
+            salary_from=50,
+            salary_to=75,
+            currency="USD",
+            source="Remotive",
+            salary_period="час",
+        )
+        self.assertEqual(hourly_vac.salary_period, "hourly")
+        self.assertIn("/ час", hourly_vac.formatted_salary)
+        self.assertEqual(Vacancy.from_dict(hourly_vac.to_dict()).salary_period, "hourly")
+
+        with self.assertRaises(ValueError):
+            Vacancy(id_="78", title="Dev", company="Co", source="HH", salary_period="weekly")
 
 
 if __name__ == "__main__":

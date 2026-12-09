@@ -48,9 +48,17 @@ class RemotiveParser(BaseParser):
                 if salary_raw:
                     s_from, s_to, currency = self.parse_salary(salary_raw, default_currency="USD")
                     salary_text = salary_raw if (s_from is not None or s_to is not None) else "Зарплата не указана"
+                    salary_period = self.detect_salary_period(
+                        salary_raw,
+                        currency=currency,
+                        salary_from=s_from,
+                        salary_to=s_to,
+                        default_period="yearly",
+                    )
                 else:
                     s_from, s_to, currency = None, None, "USD"
                     salary_text = "Зарплата не указана"
+                    salary_period = "yearly"
 
                 raw_tags = item.get("tags") if isinstance(item.get("tags"), list) else []
                 skills = self.merge_skills(raw_tags, limit=8)
@@ -79,6 +87,7 @@ class RemotiveParser(BaseParser):
                     link=link,
                     source=self.source_name,
                     date=date_str,
+                    salary_period=salary_period,
                 )
 
                 if not self.matches_query(vac, query, extra_text=str(item.get("description") or "")):

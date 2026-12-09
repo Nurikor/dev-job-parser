@@ -7,10 +7,11 @@ from datetime import datetime
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from analytics import VacancyAnalyzer
 from parsers import PARSER_CLASSES, SOURCE_OPTIONS, run_parsers
+from rates import ExchangeRateService
 from storage import VacancyStorage
 
 
@@ -107,10 +108,14 @@ class DevJobHTTPServer(HTTPServer):
         storage: VacancyStorage | None = None,
         web_dir: str | Path = DEFAULT_WEB_DIR,
         quiet: bool = False,
+        rate_service: ExchangeRateService | None = None,
     ):
         self.storage = storage or VacancyStorage()
         self.web_dir = Path(web_dir).resolve()
         self.quiet = quiet
+        self.rate_service = rate_service or ExchangeRateService(
+            cache_path=self.storage.json_path.parent / "exchange_rates.json"
+        )
         super().__init__(server_address, AppRequestHandler)
 
 
@@ -124,16 +129,24 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
     def storage(self) -> VacancyStorage:
         return self.server.storage  # type: ignore[attr-defined]
 
+    @property
+    def rate_service(self) -> ExchangeRateService:
+        return self.server.rate_service  # type: ignore[attr-defined]
+
     def log_message(self, format: str, *args: Any) -> None:
         if not getattr(self.server, "quiet", False):
             super().log_message(format, *args)
+
+    def end_headers(self) -> None:
+        # Отключаем кеширование статики браузером, чтобы всегда загружались свежие web/index.html и app.js
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
 
     def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -157,7 +170,8 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
         return parsed if isinstance(parsed, dict) else None
 
     def do_GET(self) -> None:
-        path = urlsplit(self.path).path
+        parsed_url = urlsplit(self.path)
+        path = parsed_url.path
 
         if path == "/api/vacancies":
             vacancies = self.storage.load_json()
@@ -167,7 +181,14 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 "stats": stats,
                 "sources": SOURCE_OPTIONS,
                 "last_updated": get_last_updated(self.storage),
+                "exchange_rates": self.rate_service.get_rates(allow_network=True),
             })
+            return
+
+        if path == "/api/rates":
+            qs = parse_qs(parsed_url.query)
+            force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
+            self._send_json(self.rate_service.get_rates(allow_network=True, force_refresh=force))
             return
 
         if path == "/api/professions":
@@ -195,6 +216,8 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/parse":
             status, payload = process_parse_request(self.storage, body)
+            if status == 200:
+                payload["exchange_rates"] = self.rate_service.get_rates(allow_network=True)
             self._send_json(payload, status=status)
             return
 
@@ -207,6 +230,7 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 "vacancies": [v.to_dict() for v in vacancies],
                 "stats": stats,
                 "last_updated": get_last_updated(self.storage),
+                "exchange_rates": self.rate_service.get_rates(allow_network=True),
             })
             return
 

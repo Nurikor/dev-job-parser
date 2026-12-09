@@ -14,15 +14,16 @@
 - `parsers/` — пакет парсеров:
   - `base_parser.py` — абстрактный базовый класс `BaseParser(ABC)` (**абстракция** и **наследование**: общие HTTP-запросы, обработка ошибок, разбор зарплат, очистка текста и извлечение навыков).
   - `habr_parser.py` — парсер `Habr Career` (`career.habr.com`).
-  - `hh_parser.py` — парсер `HeadHunter` (`hh.ru/search/vacancy`).
+  - `hh_parser.py` — парсер `HeadHunter` (`bishkek.headhunter.kg/search/vacancy`).
   - `devkg_parser.py` — парсер `DevKG` (`devkg.com/api/jobs`).
   - `remoteok_parser.py` — парсер `RemoteOK` (`remoteok.com/api`).
   - `remotive_parser.py` — парсер `Remotive` (`remotive.com/api/remote-jobs`).
   - `arbeitnow_parser.py` — парсер `Arbeitnow` (`arbeitnow.com/api/job-board-api`).
   - `local_parser.py` — парсер локального HTML-файла (`data/sample_page.html`) для офлайн-демонстрации.
   - `__init__.py` — реестр парсеров и функция `run_parsers()` (**полиморфизм**: последовательный вызов единого метода `parser.parse()` для любых наследников `BaseParser`).
-- `storage.py` — класс `VacancyStorage` (сохранение, повторная загрузка и экспорт в `JSON` и `CSV` с UTF-8 BOM, дедупликация по URL, управление `data/professions.json`).
-- `analytics.py` — класс `VacancyAnalyzer` и `@dataclass CurrencySalaryStats` (поиск, фильтрация, сортировка, мультивалютная статистика и топ навыков).
+- `storage.py` — класс `VacancyStorage` (сохранение, повторная загрузка и экспорт в `JSON` и `CSV` с UTF-8 BOM, двухэтапная дедупликация по URL и кросс-сайтовой сигнатуре `title+company`, управление `data/professions.json`).
+- `rates.py` — класс `ExchangeRateService` (официальные XML-курсы НБКР `nbkr.kg/XML/daily.xml` и `weekly.xml`, локальный кеш `data/exchange_rates.json` с датой обращения, конвертация для сортировки и фильтрации и безопасная деградация при недоступности сети).
+- `analytics.py` — класс `VacancyAnalyzer` и `@dataclass CurrencySalaryStats` (поиск, фильтрация, межвалютная сортировка по курсам НБКР, раздельная статистика по валютам и периодам мес./год и топ навыков).
 - `cli.py` — класс `ConsoleApp` (интерактивное консольное меню со всеми операциями и валидацией ввода).
 - `server.py` — локальный HTTP-сервер (`DevJobHTTPServer` на базе `http.server.HTTPServer`), раздача `web/` и REST API (`/api/vacancies`, `/api/professions`, `/api/parse`, `/api/reload`).
 - `main.py` — единая точка входа (CLI, пакетный парсинг или запуск веб-сервера).
@@ -87,7 +88,8 @@ python main.py --serve --port 8000 --open
 
 ## REST API (`server.py`)
 
-- `GET /api/vacancies` — список вакансий, статистика, список площадок и время обновления.
+- `GET /api/vacancies` — список вакансий, статистика, список площадок, время обновления и курсы НБКР (`exchange_rates`).
+- `GET /api/rates` — официальные курсы валют НБКР (онлайн или локальный кеш с датой обращения; `?refresh=1` для принудительного обновления).
 - `GET /api/professions` — список отслеживаемых профессий из `data/professions.json`.
 - `POST /api/professions` — добавление, переименование и удаление профессий (`{"action": "add"|"edit"|"delete", ...}`).
 - `POST /api/parse` — запуск сбора (`{"query": "Python", "source": "all", "pages": 1}`), дедупликация по URL и сохранение в `JSON` и `CSV`.
